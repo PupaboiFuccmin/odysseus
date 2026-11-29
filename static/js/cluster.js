@@ -114,29 +114,104 @@ function inject() {
   m.innerHTML = `
     <div class="modal-content cluster-content" role="dialog" aria-label="Cluster">
       <div class="modal-header">
-        <h4 style="margin:0;display:flex;align-items:center;gap:6px">${ICON}Cluster</h4>
+        <h4>${ICON}<span>Cluster</span></h4>
         <span id="cl-sources" class="cl-badge">...</span>
-        <span id="cl-updated" class="cl-sub" style="margin-right:auto"></span>
-        <button class="cl-btn" id="cl-refresh" title="Refresh now">Refresh</button>
-        <button class="cl-btn primary" id="cl-add-device" title="Onboard new hardware">Add device</button>
-        <button class="close-btn" id="close-cluster-modal" aria-label="Close cluster">&times;</button>
+        <span id="cl-updated" class="cl-sub"></span>
+        <div class="cl-header-actions">
+          <button class="cl-btn" id="cl-refresh" title="Refresh now" type="button">Refresh</button>
+          <button class="cl-btn" id="cl-add-device-header" title="Onboard new hardware" type="button">Add device</button>
+          <button class="close-btn" id="close-cluster-modal" aria-label="Close cluster" type="button">&times;</button>
+        </div>
       </div>
+      <div class="cl-summary" id="cl-summary"></div>
       <div class="cl-body">
         <div class="cl-main">
-          <div class="cl-map" id="cl-map"></div>
-          <div class="cl-offload" id="cl-offload"></div>
-          <div class="cl-grid" id="cl-grid"><div class="cl-empty">Loading cluster...</div></div>
+          <details class="cl-fold cl-fold-map" data-fold="map">
+            <summary>Chain of command <span class="cl-fold-meta">Drag a node to rearrange</span>
+              <button type="button" class="cl-btn" id="cl-map-reset" title="Restore the default node positions">Reset layout</button>
+            </summary>
+            <div class="cl-fold-body"><div class="cl-map" id="cl-map"></div></div>
+          </details>
+          <div class="cl-groups" id="cl-groups"><div class="cl-empty">Loading cluster...</div></div>
+          <details class="cl-fold" data-fold="offload">
+            <summary>Offload / MCP <span class="cl-fold-meta" id="cl-offload-summary"></span></summary>
+            <div class="cl-fold-body"><div class="cl-offload" id="cl-offload"></div></div>
+          </details>
+          <details class="cl-fold" data-fold="bench">
+            <summary>Benchmarks <span class="cl-fold-meta" id="cl-bench-summary"></span></summary>
+            <div class="cl-fold-body" id="cl-bench"></div>
+          </details>
+          <details class="cl-fold" data-fold="onboard">
+            <summary>Add device</summary>
+            <div class="cl-fold-body">
+              <p class="cl-sub">Paste or upload a hardware probe to get a role and model recommendation, then register the device if you want. This does not use sudo and will not overwrite protected ids.</p>
+              <button class="cl-btn primary" id="cl-add-device" type="button" title="Onboard new hardware">Open onboarding</button>
+            </div>
+          </details>
+          <details class="cl-fold" data-fold="log">
+            <summary>Activity log <span class="cl-fold-meta" id="cl-log-summary"></span></summary>
+            <div class="cl-fold-body" id="cl-log-overview"></div>
+          </details>
         </div>
         <div class="cl-side" id="cl-side"></div>
       </div>
     </div>
     <div id="cl-tip" style="position:fixed;display:none;z-index:400;pointer-events:none;background:var(--panel);color:var(--fg);border:1px solid var(--border);border-radius:6px;padding:6px 8px;font-size:11px;max-width:300px;box-shadow:0 4px 18px #0006"></div>`;
   document.body.appendChild(m);
+  bindFolds(m);
   m.querySelector('#close-cluster-modal').addEventListener('click', close);
   m.querySelector('#cl-refresh').addEventListener('click', () => refresh(true));
   m.querySelector('#cl-add-device').addEventListener('click', openOnboard);
+  m.querySelector('#cl-add-device-header').addEventListener('click', openOnboard);
+  m.querySelector('#cl-map-reset')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    resetMapLayout();
+  });
   m.addEventListener('click', (e) => { if (e.target === m) close(); });
   document.addEventListener('keydown', (e) => { if (S.open && e.key === 'Escape' && !e.defaultPrevented) close(); });
+}
+
+const FOLD_LS = 'odysseus-cluster-folds';
+const FOLD_DEFAULTS = { map: true, offload: false, onboard: false, bench: false, log: false };
+
+function bindFolds(root) {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(FOLD_LS) || '{}') || {}; } catch { /* ignore */ }
+  root.querySelectorAll('details[data-fold]').forEach((el) => {
+    const id = el.dataset.fold;
+    el.open = Object.prototype.hasOwnProperty.call(saved, id) ? !!saved[id] : FOLD_DEFAULTS[id] !== false;
+    el.addEventListener('toggle', () => {
+      try {
+        const s = { ...FOLD_DEFAULTS, ...(JSON.parse(localStorage.getItem(FOLD_LS) || '{}') || {}) };
+        s[id] = el.open;
+        localStorage.setItem(FOLD_LS, JSON.stringify(s));
+      } catch { /* ignore */ }
+    });
+  });
+}
+
+function fmtTok(n) {
+  n = Number(n || 0);
+  if (!isFinite(n)) return '0';
+  return n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(Math.round(n));
+}
+
+function isOnline(n) {
+  const st = n.status || ((n.ollama_info || {}).reachable ? 'ok' : '');
+  return statusClass(st) === 'ok';
+}
+
+function laneOf(n) {
+  if (n.role === 'manager' || n.is_host) return 'manager';
+  const role = String(n.role || n.type || '').toLowerCase();
+  if (role === 'gpu-worker' || role.includes('gpu-worker')) return 'gpu';
+  if (role.includes('cpu') || role.includes('igpu')) return 'igpu';
+  const gpu = String((n.hardware || {}).gpu || '');
+  if (/rtx|gtx|geforce|tesla|quadro|radeon\s*rx|arc\s*a\d/i.test(gpu)) return 'gpu';
+  if (/\bigpu\b|680m|iris xe|uhd graphics|radeon graphics/i.test(gpu)) return 'igpu';
+  if ((n.type && n.type !== 'compute') || n.role === 'controller' || n.role === 'network' || n.role === 'remote') return 'remote';
+  return 'igpu';
 }
 
 function toggle() { if (S.open) close(); else open(); }
@@ -171,8 +246,8 @@ async function refresh(force) {
     else if (force && S.sel) renderSide();
     else if (S.sel && (S.tab === 'models' || !node())) renderSide();
   } catch (e) {
-    const g = document.getElementById('cl-grid');
-    if (g) g.innerHTML = `<div class="cl-empty">Cluster API unavailable: ${esc(e.message)}</div>`;
+    const box = document.getElementById('cl-groups') || document.getElementById('cl-grid');
+    if (box) box.innerHTML = `<div class="cl-empty">Cluster API unavailable: ${esc(e.message)}</div>`;
   }
 }
 
@@ -189,16 +264,100 @@ function render() {
   if (!d) return;
   const src = (d.sources || []).join(' + ') || 'none';
   const sb = document.getElementById('cl-sources');
-  sb.textContent = 'data: ' + src;
-  sb.className = 'cl-badge ' + ((d.sources || []).includes('mock') ? 'mock' : (d.sources || []).includes('manager') ? 'ok' : '');
-  sb.title = d.manager_api ? `manager API: ${d.manager_api}` : 'manager /api/* not reachable or not configured';
-  document.getElementById('cl-updated').textContent = 'updated ' + new Date().toLocaleTimeString();
+  if (sb) {
+    sb.textContent = 'data: ' + src;
+    sb.className = 'cl-badge ' + ((d.sources || []).includes('mock') ? 'mock' : (d.sources || []).includes('manager') ? 'ok' : '');
+    sb.title = d.manager_api ? `manager API: ${d.manager_api}` : 'manager /api/* not reachable or not configured';
+  }
+  const upd = document.getElementById('cl-updated');
+  if (upd) upd.textContent = 'updated ' + new Date().toLocaleTimeString();
+  renderSummary();
   renderMap();
+  renderGroups();
   renderOffload();
-  const cards = (d.nodes || []).map(card).join('') + (d.devices || []).map(deviceCard).join('');
-  document.getElementById('cl-grid').innerHTML = cards
-    || `<div class="cl-empty">${esc(d.error || 'No cluster nodes configured. Set ODYSSEUS_CLUSTER_API_URL or ODYSSEUS_CLUSTER_MOCK=1.')}</div>`;
-  document.querySelectorAll('.cl-card').forEach((el) => el.addEventListener('click', () => select(el.dataset.id)));
+  renderBench();
+  renderLogOverview();
+}
+
+function renderSummary() {
+  const el = document.getElementById('cl-summary');
+  if (!el) return;
+  const d = S.data || {};
+  const nodes = d.nodes || [];
+  const devices = d.devices || [];
+  const units = [...nodes, ...devices];
+  const online = units.filter(isOnline).length;
+  let vramUsed = 0, vramTotal = 0, ramUsed = 0, ramTotal = 0, hasVram = false, hasRam = false;
+  for (const n of nodes) {
+    if (n.vram_total_gb) {
+      hasVram = true;
+      vramTotal += Number(n.vram_total_gb) || 0;
+      vramUsed += Number(n.vram_used_gb) || 0;
+    }
+    const ru = n.ram_used_gb ?? (n.host || {}).ram_used_gb;
+    const rt = n.ram_total_gb ?? (n.host || {}).ram_total_gb ?? (n.hardware || {}).ram_gb;
+    if (rt) {
+      hasRam = true;
+      ramTotal += Number(rt) || 0;
+      ramUsed += Number(ru) || 0;
+    }
+  }
+  const running = nodes.filter((n) => n.current_task).length;
+  const queued = nodes.reduce((a, n) => a + (Number(n.queue_depth) || 0), 0);
+  const offJobs = ((S.offload || {}).recent_jobs || []).filter((j) => j.status && !['done', 'error', 'failed'].includes(String(j.status).toLowerCase())).length;
+  const active = running + queued + offJobs;
+  const t = (S.offload || {}).totals || {};
+  const saved = t.frontier_tokens_saved_est;
+  const raw = t.raw_input_tokens_est;
+  const pct = raw ? Math.round((Number(saved || 0) / raw) * 100) : null;
+  const jobs = t.jobs_total;
+  const item = (value, label, title) => `<div class="cl-summary-item"${title ? ` title="${esc(title)}"` : ''}><b>${value}</b><span>${label}</span></div>`;
+  el.innerHTML = [
+    item(`${online}/${units.length}`, 'nodes online', `${online} reachable of ${units.length} devices`),
+    item(hasVram ? `${num(vramUsed, 1)} / ${num(vramTotal, 1)} GB` : '—', 'total VRAM'),
+    item(hasRam ? `${num(ramUsed, 1)} / ${num(ramTotal, 1)} GB` : '—', 'total RAM'),
+    item(String(active), 'active jobs', `${running} running · ${queued} queued · ${offJobs} offload`),
+    item((saved != null && jobs) ? `${fmtTok(saved)}${pct != null ? ` (${pct}%)` : ''}` : '—', 'offload savings', jobs ? `${jobs} offload jobs` : 'no offload jobs yet'),
+  ].join('');
+}
+
+const NODE_GROUPS = [
+  { id: 'manager', title: 'Manager' },
+  { id: 'gpu', title: 'GPU workers' },
+  { id: 'igpu', title: 'CPU / iGPU workers' },
+  { id: 'remote', title: 'Controllers / remote' },
+];
+
+function groupMeta(id, items) {
+  const up = items.filter(isOnline).length;
+  if (id === 'remote') return `${up}/${items.length} online`;
+  const loaded = items.reduce((a, n) => a + (((n.ollama_info || {}).loaded) || []).length, 0);
+  const parts = [`${up}/${items.length} online`];
+  if (loaded) parts.push(`${loaded} loaded`);
+  return parts.join(' · ');
+}
+
+function renderGroups() {
+  const el = document.getElementById('cl-groups');
+  if (!el) return;
+  const d = S.data || {};
+  const buckets = { manager: [], gpu: [], igpu: [], remote: [] };
+  (d.nodes || []).forEach((n) => {
+    const lane = laneOf(n);
+    (buckets[lane] || buckets.igpu).push({ kind: 'node', data: n });
+  });
+  (d.devices || []).forEach((dv) => buckets.remote.push({ kind: 'device', data: dv }));
+  const html = NODE_GROUPS.map((g) => {
+    const items = buckets[g.id] || [];
+    if (!items.length) return '';
+    const cards = items.map((it) => it.kind === 'node' ? card(it.data) : deviceCard(it.data)).join('');
+    return `<section class="cl-group" data-group="${g.id}">
+      <header class="cl-group-head"><h5 class="cl-group-title">${esc(g.title)}</h5><span class="cl-group-meta">${esc(groupMeta(g.id, items.map((it) => it.data)))}</span></header>
+      <div class="cl-grid">${cards}</div>
+    </section>`;
+  }).join('');
+  el.innerHTML = html || `<div class="cl-empty">${esc(d.error || 'No cluster nodes configured. Set ODYSSEUS_CLUSTER_API_URL or ODYSSEUS_CLUSTER_MOCK=1.')}</div>`;
+  el.querySelectorAll('.cl-card').forEach((c) => c.addEventListener('click', () => select(c.dataset.id)));
 }
 
 function card(n) {
@@ -206,12 +365,15 @@ function card(n) {
   const st = n.status || (ol.reachable ? 'ok' : 'unknown');
   const loaded = ol.loaded || [];
   const vramUsed = n.vram_used_gb ?? (loaded.reduce((a, m) => a + (m.vram_gb || 0), 0) || null);
-  const ram = h.ram_total_gb ? `${num(h.ram_used_gb)}/${num(h.ram_total_gb)} GB` : (hw.ram_gb ? `${hw.ram_gb} GB` : '—');
+  const ramUsed = h.ram_used_gb ?? n.ram_used_gb;
+  const ramTotal = h.ram_total_gb ?? n.ram_total_gb ?? hw.ram_gb;
+  const ram = ramTotal ? (ramUsed != null && ramUsed !== '' ? `${num(ramUsed)}/${num(ramTotal)} GB` : `${num(ramTotal)} GB`) : '—';
   const alerts = (n.alerts || []).filter((a) => ['warn', 'crit'].includes(a.level));
   const pct = (a, b) => (a && b) ? Math.min(100, Math.round((a / b) * 100)) : 0;
+  const roleLabel = String(n.role || '').replace(/-/g, ' ');
   return `<div class="cl-card ${S.sel === n.id ? 'selected' : ''}" data-id="${esc(n.id)}">
     <div class="cl-card-head"><span class="cl-dot ${statusClass(st)}" title="${esc(st)}"></span>
-      <span class="cl-name">${esc(n.name || n.id)}</span><span class="cl-role">${esc(n.role || '')}</span>
+      <span class="cl-name">${esc(n.name || n.id)}</span><span class="cl-role">${esc(roleLabel)}</span>
       <span class="cl-sub" style="margin-left:auto">${esc(n.ip || '')}${n.port ? ' · ' + esc(n.port) : ''}</span></div>
     <div class="cl-sub">${esc(n.job || '')}</div>
     <div class="cl-hw">
@@ -227,7 +389,7 @@ function card(n) {
     </div>
     ${n.vram_total_gb ? `<div class="cl-sub">VRAM ${num(vramUsed, 1)} / ${num(n.vram_total_gb, 1)} GB</div><div class="cl-bar"><i style="width:${pct(vramUsed, n.vram_total_gb)}%"></i></div>` : ''}
     <div class="cl-task" title="${esc(n.current_task || '')}">${n.current_task ? 'Running: ' + esc(n.current_task) : (n.last_task ? `idle · last: ${esc(n.last_task.model)} ${num(n.last_task.tok_s)} tok/s ${ago(n.last_task.ts)}` : 'idle')}</div>
-    <div class="cl-chips">${loaded.map((m) => `<span class="cl-chip loaded" title="loaded · ${num(m.vram_gb)} GB VRAM">&bull; ${esc(m.name)}</span>`).join('')}
+    <div class="cl-chips">${loaded.map((m) => `<span class="cl-chip loaded" title="loaded · ${num(m.vram_gb)} GB VRAM">${esc(m.name)}</span>`).join('')}
       ${(ol.installed || []).filter((m) => !loaded.some((l) => l.name === m.name)).slice(0, 6).map((m) => `<span class="cl-chip">${esc(m.name)}</span>`).join('')}</div>
     ${alerts.length ? `<div class="cl-alert ${esc(alerts[alerts.length - 1].level)}">WARN: ${esc(alerts[alerts.length - 1].msg)}</div>` : ''}
     ${n.mock ? '<span class="cl-badge mock">mock data</span>' : ''}
@@ -236,19 +398,20 @@ function card(n) {
 
 function renderOffload() {
   const el = document.getElementById('cl-offload');
+  const meta = document.getElementById('cl-offload-summary');
   if (!el) return;
   const o = S.offload;
-  if (!o || !o.totals) { el.innerHTML = ''; el.style.display = 'none'; return; }
-  el.style.display = '';
+  if (!o || !o.totals) {
+    el.innerHTML = '<div class="cl-empty">No offload journal yet. Frontier agents use the MCP + REST endpoint (Tailscale-only unless you opt in to public exposure).</div>';
+    if (meta) meta.textContent = '';
+    return;
+  }
   const t = o.totals || {};
   const jobs = o.recent_jobs || [];
   const upCls = o.service_up === true ? 'ok' : (o.service_up === false ? 'bad' : 'warn');
   const upTxt = o.service_up === true ? 'up' : (o.service_up === false ? 'down' : 'journal');
-  const fmtTok = (n) => {
-    n = Number(n || 0);
-    return n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n);
-  };
   const pct = t.raw_input_tokens_est ? Math.round((t.frontier_tokens_saved_est / t.raw_input_tokens_est) * 100) : 0;
+  if (meta) meta.textContent = `${fmtTok(t.frontier_tokens_saved_est)} saved · ${t.jobs_total ?? 0} jobs`;
   const mgrS = t.manager_time_s ?? t.desktop_time_s;
   const wrkS = t.worker_time_s ?? t.mini_time_s;
   el.innerHTML = `
@@ -338,84 +501,255 @@ function deviceCard(dv) {
 }
 
 // ---------- chain-of-command map (hierarchical; scales to N workers)
-function renderMap() {
-  const d = S.data, el = document.getElementById('cl-map');
-  if (!el || !d) return;
+const MAP_LS = 'odysseus-cluster-map-layout';
+const MAP_BOX = { w: 168, h: 46, pad: 18 };
+
+function mapSvgPoint(svg, e) {
+  const pt = svg.createSVGPoint();
+  pt.x = e.clientX;
+  pt.y = e.clientY;
+  const ctm = svg.getScreenCTM();
+  if (!ctm) return { x: 0, y: 0 };
+  return pt.matrixTransform(ctm.inverse());
+}
+
+function loadMapLayout() {
+  try {
+    const s = JSON.parse(localStorage.getItem(MAP_LS) || 'null');
+    if (s && s.pos && typeof s.pos === 'object') return s.pos;
+  } catch { /* ignore */ }
+  return {};
+}
+
+function persistMapLayout() {
+  if (!S.mapPos) return;
+  try { localStorage.setItem(MAP_LS, JSON.stringify({ v: 1, pos: S.mapPos })); } catch { /* ignore */ }
+}
+
+function resetMapLayout() {
+  try { localStorage.removeItem(MAP_LS); } catch { /* ignore */ }
+  S.mapPos = null;
+  S.mapDrag = null;
+  renderMap();
+}
+
+function spreadIds(pos, ids, y, cx, minX, maxX, gap) {
+  if (!ids.length) return;
+  const n = ids.length;
+  const span = (n - 1) * gap;
+  let start = cx - span / 2;
+  if (start < minX) start = minX;
+  if (start + span > maxX) start = Math.max(minX, maxX - span);
+  const step = n === 1 ? 0 : Math.min(gap, (maxX - minX) / Math.max(1, n - 1));
+  ids.forEach((id, i) => {
+    pos[id] = { x: n === 1 ? Math.min(maxX, Math.max(minX, cx)) : start + i * step, y };
+  });
+}
+
+function avoidMapCollisions(pos, W, H) {
+  const hw = MAP_BOX.w / 2 + MAP_BOX.pad / 2;
+  const hh = MAP_BOX.h / 2 + MAP_BOX.pad / 2;
+  const minX = hw + 8, maxX = W - hw - 8, minY = 28 + hh, maxY = H - hh - 8;
+  const ids = Object.keys(pos);
+  for (let iter = 0; iter < 20; iter++) {
+    for (let i = 0; i < ids.length; i++) {
+      const a = pos[ids[i]];
+      if (!a) continue;
+      a.x = Math.min(maxX, Math.max(minX, a.x));
+      a.y = Math.min(maxY, Math.max(minY, a.y));
+      for (let j = i + 1; j < ids.length; j++) {
+        const b = pos[ids[j]];
+        if (!b) continue;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const overlapX = 2 * hw - Math.abs(dx);
+        const overlapY = 2 * hh - Math.abs(dy);
+        if (overlapX <= 0 || overlapY <= 0) continue;
+        // Prefer a side-to-side push so labels stay on their rows when possible.
+        if (overlapX <= overlapY + 10) {
+          const dir = dx === 0 ? 1 : Math.sign(dx);
+          const push = overlapX / 2 + 0.75;
+          a.x -= push * dir;
+          b.x += push * dir;
+        } else {
+          const dir = dy === 0 ? 1 : Math.sign(dy);
+          const push = overlapY / 2 + 0.75;
+          a.y -= push * dir;
+          b.y += push * dir;
+        }
+      }
+    }
+  }
+  ids.forEach((id) => {
+    pos[id].x = Math.min(maxX, Math.max(minX, pos[id].x));
+    pos[id].y = Math.min(maxY, Math.max(minY, pos[id].y));
+  });
+}
+
+function defaultMapLayout(d) {
   const nodes = d.nodes || [];
-  if (!nodes.length && !(d.devices || []).length) { el.innerHTML = ''; return; }
   const managers = nodes.filter((n) => n.role === 'manager' || n.is_host);
   const workers = nodes.filter((n) => !managers.includes(n));
+  const gpuWorkers = workers.filter((n) => laneOf(n) === 'gpu');
+  const igpuWorkers = workers.filter((n) => laneOf(n) !== 'gpu');
   const controllers = (d.devices || []).filter((x) => x.type === 'controller');
-  const W = 1000, H = 340, pos = {};
-  managers.forEach((n, i) => { pos[n.id] = { x: (W * (i + 1)) / (managers.length + 1), y: 110 }; });
-  workers.forEach((n, i) => { pos[n.id] = { x: (W * (i + 1)) / (workers.length + 1), y: 255 }; });
-  controllers.forEach((n, i) => {
-    const anchor = (managers[0] && pos[managers[0].id]) || { x: W / 2 };
-    pos[n.id] = { x: anchor.x + (i - (controllers.length - 1) / 2) * 170, y: 36 };
-  });
-  const hasRouter = !!d.router || (d.flows || []).some((f) => f.kind === 'physical' || f.kind === 'network');
-  const RID = (d.router && d.router.id) || 'router';
-  if (hasRouter) {
-    pos[RID] = { x: W - 95, y: 175 };
-  }
-  const known = new Set(nodes.map((n) => n.id).concat(controllers.map((n) => n.id), hasRouter ? [RID] : []));
+  const RID = (d.router && d.router.id) || ((d.devices || []).find((x) => x.type === 'router' || x.type === 'network') || {}).id || 'edgerouter-x';
+  const hasRouter = !!(d.router || (d.devices || []).some((x) => x.id === RID || x.type === 'router' || x.type === 'network'));
+  const known = new Set(nodes.map((n) => n.id).concat(controllers.map((n) => n.id), [RID]));
   const pseudo = [...new Set((d.flows || []).flatMap((f) => [f.from, f.to]).filter((x) => x && !known.has(x)))];
-  const slots = [95, W - 95, 265, W - 265, 180, W - 180];
-  pseudo.forEach((id, i) => { pos[id] = { x: slots[i % slots.length], y: 36 + Math.floor(i / slots.length) * 44 }; });
+
+  const nWorkers = workers.length;
+  const workerRows = nWorkers > 4 ? 2 : 1;
+  const W = 1100;
+  const H = workerRows === 2 ? 400 : 360;
+  const yRemote = 90;
+  const yManager = 186;
+  const yWorker1 = workerRows === 2 ? 276 : 294;
+  const yWorker2 = 366;
+  const pos = {};
+  const minX = 100, maxX = W - 100;
+
+  spreadIds(pos, managers.map((n) => n.id), yManager, W / 2 - (hasRouter ? 50 : 0), minX, hasRouter ? W - 240 : maxX, 200);
+
+  if (workerRows === 1) {
+    if (gpuWorkers.length && igpuWorkers.length) {
+      spreadIds(pos, gpuWorkers.map((n) => n.id), yWorker1, W * 0.30, minX, W / 2 - 16, 190);
+      spreadIds(pos, igpuWorkers.map((n) => n.id), yWorker1, W * 0.70, W / 2 + 16, maxX, 190);
+    } else {
+      spreadIds(pos, workers.map((n) => n.id), yWorker1, W / 2, minX, maxX, 200);
+    }
+  } else {
+    const mid = Math.ceil(nWorkers / 2);
+    spreadIds(pos, workers.slice(0, mid).map((n) => n.id), yWorker1, W / 2, minX, maxX, 190);
+    spreadIds(pos, workers.slice(mid).map((n) => n.id), yWorker2, W / 2, minX, maxX, 190);
+  }
+
+  const top = [];
+  const seen = new Set();
+  const pushTop = (id) => { if (id && !seen.has(id)) { seen.add(id); top.push(id); } };
+  if (pseudo.includes('clients')) pushTop('clients');
+  if (pseudo.includes('odysseus')) pushTop('odysseus');
+  controllers.forEach((c) => pushTop(c.id));
+  pseudo.forEach((id) => { if (!['clients', 'odysseus', 'user', 'frontier'].includes(id)) pushTop(id); });
+  if (pseudo.includes('frontier')) pushTop('frontier');
+  if (pseudo.includes('user')) pushTop('user');
+  spreadIds(pos, top, yRemote, W / 2, minX, maxX, 186);
+
+  if (hasRouter) pos[RID] = { x: W - 120, y: yManager };
+
+  avoidMapCollisions(pos, W, H);
+  return { pos, W, H, RID, known, managers, workers, controllers, pseudo, hasRouter };
+}
+
+function mergeMapPositions(d) {
+  const layout = defaultMapLayout(d);
+  const saved = loadMapLayout();
+  const pos = { ...layout.pos };
+  if (S.mapPos) {
+    Object.keys(S.mapPos).forEach((id) => {
+      if (pos[id] && S.mapPos[id]) pos[id] = { x: S.mapPos[id].x, y: S.mapPos[id].y };
+    });
+  }
+  Object.keys(saved).forEach((id) => {
+    if (pos[id] && saved[id] && Number.isFinite(saved[id].x) && Number.isFinite(saved[id].y) && !(S.mapPos && S.mapPos[id])) {
+      pos[id] = { x: Number(saved[id].x), y: Number(saved[id].y) };
+    }
+  });
+  // If we already have live positions (from a previous render or drag), prefer those over defaults/saved.
+  if (S.mapPos) {
+    Object.keys(pos).forEach((id) => {
+      if (S.mapPos[id] && Number.isFinite(S.mapPos[id].x)) pos[id] = { x: S.mapPos[id].x, y: S.mapPos[id].y };
+    });
+  }
+  const hw = MAP_BOX.w / 2, hh = MAP_BOX.h / 2;
+  Object.keys(pos).forEach((id) => {
+    pos[id].x = Math.min(layout.W - hw - 8, Math.max(hw + 8, pos[id].x));
+    pos[id].y = Math.min(layout.H - hh - 8, Math.max(hh + 20, pos[id].y));
+  });
+  S.mapPos = pos;
+  S.mapW = layout.W;
+  S.mapH = layout.H;
+  S.mapRouterId = layout.RID;
+  return layout;
+}
+
+function mapEdgePath(f, idx, pos, RID, pairCount) {
+  const a = pos[f.from], b = pos[f.to];
+  if (!a || !b || f.from === f.to) return null;
+  const pk = [f.from, f.to].sort().join('|');
+  const k = (pairCount[pk] = (pairCount[pk] || 0) + 1) - 1;
+  let dpath;
+  if ((f.kind === 'physical' || f.kind === 'network') && pos[RID]) {
+    const m = pos[RID];
+    dpath = `M${a.x},${a.y} Q${m.x},${a.y} ${m.x},${m.y} Q${m.x},${b.y} ${b.x},${b.y}`;
+  } else {
+    const off = (k % 2 ? 1 : -1) * Math.ceil((k + 1) / 2) * 10;
+    const mx = (a.x + b.x) / 2 + off * 2.2;
+    const my = (a.y + b.y) / 2 + (Math.abs(a.y - b.y) < 8 ? off : 0);
+    dpath = `M${a.x + off * 0.25},${a.y} Q${mx},${my} ${b.x + off * 0.25},${b.y}`;
+  }
+  return { dpath, color: COLORS[f.color] || COLORS.gray, cls: `cl-flow ${f.status || 'idle'}`, twoWay: /⇄/.test(f.direction || '') };
+}
+
+function updateMapEdges(el, d) {
+  const pos = S.mapPos || {};
+  const RID = S.mapRouterId;
+  const pairCount = {};
+  (d.flows || []).forEach((f, idx) => {
+    const info = mapEdgePath(f, idx, pos, RID, pairCount);
+    el.querySelectorAll(`path[data-i="${idx}"]`).forEach((p) => {
+      if (info) p.setAttribute('d', info.dpath);
+    });
+  });
+}
+
+function renderMap() {
+  const d = S.data, el = document.getElementById('cl-map');
+  if (!d || !el) return;
+  if (S.mapDrag) return;
+  const layout = mergeMapPositions(d);
+  const { W, H, RID, known, managers, workers, controllers, pseudo, hasRouter } = layout;
+  const pos = S.mapPos;
   const kinds = d.flow_kinds || {};
   const pairCount = {};
   let paths = '';
   (d.flows || []).forEach((f, idx) => {
-    const a = pos[f.from], b = pos[f.to];
-    if (!a || !b || f.from === f.to) return;
-    const pk = [f.from, f.to].sort().join('|');
-    const k = (pairCount[pk] = (pairCount[pk] || 0) + 1) - 1;
-    const col = COLORS[f.color] || COLORS.gray;
-    const cls = `cl-flow ${f.status || 'idle'}`;
-    let dpath;
-    if ((f.kind === 'physical' || f.kind === 'network') && pos[RID]) {
-      const m = pos[RID];
-      dpath = `M${a.x},${a.y} Q${m.x},${a.y} ${m.x},${m.y} Q${m.x},${b.y} ${b.x},${b.y}`;
-    } else {
-      const off = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 9;
-      const mx = (a.x + b.x) / 2 + off * 2.2;
-      const my = (a.y + b.y) / 2 + (a.y === b.y ? off : 0);
-      dpath = `M${a.x + off * 0.25},${a.y} Q${mx},${my} ${b.x + off * 0.25},${b.y}`;
-    }
-    const twoWay = /(?:⇄|<->)/.test(f.direction || '');
-    paths += `<path d="${dpath}" class="${cls}" data-i="${idx}" stroke="${col}" fill="none"
-      marker-end="url(#cl-arrow-${f.color})" ${twoWay ? `marker-start="url(#cl-arrow-${f.color}-r)"` : ''}/>
-      <path d="${dpath}" class="cl-flow-hit" data-i="${idx}" stroke="transparent" stroke-width="12" fill="none"/>`;
+    const info = mapEdgePath(f, idx, pos, RID, pairCount);
+    if (!info) return;
+    paths += `<path d="${info.dpath}" class="${info.cls}" data-i="${idx}" stroke="${info.color}" fill="none"
+      marker-end="url(#cl-arrow-${f.color})" ${info.twoWay ? `marker-start="url(#cl-arrow-${f.color}-r)"` : ''}/>
+      <path d="${info.dpath}" class="cl-flow-hit" data-i="${idx}" stroke="transparent" stroke-width="14" fill="none"/>`;
   });
   const markers = Object.entries(COLORS).map(([k, c]) => `
     <marker id="cl-arrow-${k}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="${c}"/></marker>
     <marker id="cl-arrow-${k}-r" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="${c}"/></marker>`).join('');
   const box = (n, label, sub, st, id) => {
-    const p = pos[id]; const w = 150, h = 38;
-    return `<g class="cl-mapnode" data-id="${esc(id)}" style="cursor:pointer">
-      <rect x="${p.x - w / 2}" y="${p.y - h / 2}" width="${w}" height="${h}" rx="8" fill="var(--bg)" stroke="${S.sel === id ? 'var(--color-accent,#e06c75)' : 'var(--border)'}" stroke-width="${S.sel === id ? 2 : 1}"/>
-      <circle cx="${p.x - w / 2 + 12}" cy="${p.y - 6}" r="4" class="cl-mapdot ${statusClass(st)}"/>
-      <text x="${p.x - w / 2 + 22}" y="${p.y - 2}" font-weight="600">${esc(label)}</text>
-      <text x="${p.x - w / 2 + 12}" y="${p.y + 12}" class="muted">${esc(sub)}</text></g>`;
+    const p = pos[id]; if (!p) return '';
+    const w = MAP_BOX.w, h = MAP_BOX.h;
+    return `<g class="cl-mapnode" data-id="${esc(id)}" transform="translate(${p.x},${p.y})" style="cursor:grab;touch-action:none">
+      <rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="8" fill="var(--bg)" stroke="${S.sel === id ? 'var(--color-accent,#e06c75)' : 'var(--border)'}" stroke-width="${S.sel === id ? 2 : 1}"/>
+      <circle cx="${-w / 2 + 12}" cy="-6" r="4" class="cl-mapdot ${statusClass(st)}"/>
+      <text x="${-w / 2 + 22}" y="-2" font-weight="600">${esc(label)}</text>
+      <text x="${-w / 2 + 12}" y="13" class="muted">${esc(sub)}</text></g>`;
   };
-  const legend = Object.entries(kinds).map(([k, v], i) => `<g transform="translate(${12},${128 + i * 14})"><line x1="0" y1="0" x2="18" y2="0" stroke="${COLORS[v.color] || COLORS.gray}" stroke-width="3"/><text x="24" y="3" class="muted">${esc(v.label)}</text></g>`).join('');
-  const pseudoSub = (id) => (
-    id === 'clients' ? 'CLI / API / chat'
-      : id === 'user' ? 'notifications'
-      : id === 'odysseus' ? 'search / memory / notify'
-      : id === 'frontier' ? 'Claude / Cursor / API'
-      : 'external'
-  );
-  el.innerHTML = `<svg viewBox="0 0 ${W} ${H + 10}" style="height:auto;max-height:340px" preserveAspectRatio="xMidYMid meet">
+  const legendItems = Object.entries(kinds);
+  const legendCols = legendItems.length > 5 ? Math.ceil(legendItems.length / 2) : Math.max(legendItems.length, 1);
+  const legendColW = Math.max(160, (W - 28) / legendCols);
+  const legend = legendItems.map(([k, v], i) => {
+    const row = legendItems.length > 5 ? Math.floor(i / legendCols) : 0;
+    const col = legendItems.length > 5 ? (i % legendCols) : i;
+    const x = 16 + col * legendColW;
+    const y = 16 + row * 16;
+    return `<g transform="translate(${x},${y})"><line x1="0" y1="0" x2="16" y2="0" stroke="${COLORS[v.color] || COLORS.gray}" stroke-width="3"/><text x="20" y="4" class="muted">${esc(v.label)}</text></g>`;
+  }).join('');
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="height:auto;max-height:380px;touch-action:none" preserveAspectRatio="xMidYMid meet">
     <defs>${markers}</defs>
-    <text x="10" y="16" class="muted">CHAIN OF COMMAND — remote / manager / workers &middot; click a line to filter the log</text>
+    ${legend}
     ${paths}
     ${controllers.map((n) => box(n, n.name || n.id, `${n.role || 'remote'} · ${(n.metrics || {}).mode || n.ip || ''}`, n.status, n.id)).join('')}
     ${managers.map((n) => box(n, n.name || n.id, `${n.role} · ${n.ip || ''}`, n.status, n.id)).join('')}
     ${workers.map((n) => box(n, n.name || n.id, `${n.role} · ${n.ip || ''}`, n.status, n.id)).join('')}
-    ${pseudo.map((id) => box(null, id === 'frontier' ? 'frontier agent' : id, pseudoSub(id), 'ok', id)).join('')}
+    ${pseudo.map((id) => box(null, id === 'frontier' ? 'frontier agent' : id, id === 'clients' ? 'CLI · API · Odysseus chat' : id === 'user' ? 'desktop notifications' : id === 'odysseus' ? 'SearXNG · ChromaDB · ntfy' : id === 'frontier' ? 'Claude · Cursor · API' : 'external', 'ok', id)).join('')}
     ${hasRouter ? box(null, (d.router && d.router.name) || 'Router', `${(d.router && d.router.ip) || ''} · ${((d.router && d.router.metrics) || {}).latency_ms ?? '—'} ms`, (d.router && d.router.status) || 'unknown', RID) : ''}
-    ${legend}
   </svg>
   <style>
     .cl-flow{stroke-width:2;opacity:.28;transition:opacity .3s}
@@ -423,32 +757,82 @@ function renderMap() {
     .cl-flow.error{opacity:.95;stroke-dasharray:2 4;stroke:${COLORS.red}!important}
     .cl-flow.hl{opacity:1;stroke-width:3.5}
     .cl-mapdot{fill:var(--color-muted)} .cl-mapdot.ok{fill:${COLORS.green}} .cl-mapdot.warn{fill:${COLORS.amber}} .cl-mapdot.bad{fill:${COLORS.red}}
+    .cl-mapnode.dragging{filter:drop-shadow(0 1px 6px color-mix(in srgb, var(--color-accent, #58a6ff) 55%, transparent))}
     @keyframes cl-dash{to{stroke-dashoffset:-13}}
     @media (prefers-reduced-motion: reduce){.cl-flow.active{animation:none}}
   </style>`;
+  const svg = el.querySelector('svg');
   const tip = document.getElementById('cl-tip');
   el.querySelectorAll('.cl-flow-hit').forEach((p) => {
     const f = d.flows[+p.dataset.i];
     const vis = el.querySelector(`.cl-flow[data-i="${p.dataset.i}"]`);
-    p.addEventListener('mousemove', (e) => {
+    p.addEventListener('pointermove', (e) => {
+      if (S.mapDrag || e.pointerType === 'touch') return;
       vis?.classList.add('hl');
-      tip.style.display = 'block';
-      tip.style.left = (e.clientX + 14) + 'px';
-      tip.style.top = (e.clientY + 10) + 'px';
+      tip.style.display = 'block'; tip.style.left = (e.clientX + 14) + 'px'; tip.style.top = (e.clientY + 10) + 'px';
       tip.innerHTML = `<b style="color:${COLORS[f.color]}">${esc(f.label)}</b><br>${esc(f.direction)}<br>
-        status: <b>${esc(f.status)}</b> &middot; last: ${ago(f.last)}<br>${esc(f.detail || '')}${f.count != null ? ` &middot; count ${f.count}` : ''}${f.latency_ms != null ? ` &middot; ${num(f.latency_ms)} ms` : ''}`;
+        status: <b>${esc(f.status)}</b> · last: ${ago(f.last)}<br>${esc(f.detail || '')}${f.count != null ? ` · count ${f.count}` : ''}${f.latency_ms != null ? ` · ${num(f.latency_ms)} ms` : ''}`;
     });
-    p.addEventListener('mouseleave', () => { tip.style.display = 'none'; vis?.classList.remove('hl'); });
+    p.addEventListener('pointerleave', () => { tip.style.display = 'none'; vis?.classList.remove('hl'); });
     p.addEventListener('click', () => {
-      S.logFilter = f.kind;
-      S.tab = 'activity';
+      if (S.mapDrag && S.mapDrag.moved) return;
+      S.logFilter = f.kind; S.tab = 'activity';
       const tgt = [f.to, f.from].find((x) => (S.data.nodes || []).some((n) => n.id === x && n.role !== 'manager')) || f.to;
       select(tgt, true);
     });
   });
-  el.querySelectorAll('.cl-mapnode').forEach((g) => {
-    if (known.has(g.dataset.id)) g.addEventListener('click', () => select(g.dataset.id));
+  el.querySelectorAll('.cl-mapnode').forEach((g) => bindMapNodeDrag(g, svg, el, d, known));
+}
+
+function bindMapNodeDrag(g, svg, el, d, known) {
+  const id = g.dataset.id;
+  g.addEventListener('pointerdown', (e) => {
+    if (e.button != null && e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const p = (S.mapPos && S.mapPos[id]) || { x: 0, y: 0 };
+    const start = mapSvgPoint(svg, e);
+    try { g.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    S.mapDrag = { id, pointerId: e.pointerId, startX: start.x, startY: start.y, origX: p.x, origY: p.y, moved: false };
+    g.classList.add('dragging');
+    g.style.cursor = 'grabbing';
+    const tip = document.getElementById('cl-tip');
+    if (tip) tip.style.display = 'none';
   });
+  g.addEventListener('pointermove', (e) => {
+    const drag = S.mapDrag;
+    if (!drag || drag.id !== id || drag.pointerId !== e.pointerId) return;
+    e.preventDefault();
+    const now = mapSvgPoint(svg, e);
+    const dx = now.x - drag.startX, dy = now.y - drag.startY;
+    if (!drag.moved && (dx * dx + dy * dy) < 36) return;
+    drag.moved = true;
+    const hw = MAP_BOX.w / 2, hh = MAP_BOX.h / 2;
+    const W = S.mapW || 1100, H = S.mapH || 360;
+    const x = Math.min(W - hw - 8, Math.max(hw + 8, drag.origX + dx));
+    const y = Math.min(H - hh - 8, Math.max(hh + 20, drag.origY + dy));
+    S.mapPos[id] = { x, y };
+    g.setAttribute('transform', `translate(${x},${y})`);
+    updateMapEdges(el, d);
+  });
+  const endDrag = (e) => {
+    const drag = S.mapDrag;
+    if (!drag || drag.id !== id) return;
+    if (e.pointerId != null && drag.pointerId !== e.pointerId) return;
+    g.classList.remove('dragging');
+    g.style.cursor = 'grab';
+    const moved = drag.moved;
+    S.mapDrag = null;
+    if (moved) {
+      persistMapLayout();
+      e.preventDefault();
+      e.stopPropagation();
+    } else if (known.has(id)) {
+      select(id);
+    }
+  };
+  g.addEventListener('pointerup', endDrag);
+  g.addEventListener('pointercancel', endDrag);
 }
 
 // ---------- side panel
@@ -703,6 +1087,63 @@ function drawCharts() {
   }).join('');
   document.getElementById('cl-changes').innerHTML = S.changes.length ? `<table class="cl-table"><tr><th>when</th><th>node</th><th>kind</th><th>change</th><th>before &rarr; after</th></tr>
     ${S.changes.slice().reverse().map((c) => `<tr><td>${esc(local(c.ts))}</td><td>${esc(c.node)}</td><td>${esc(c.kind)}</td><td>${esc(c.title)}${(c.detail || c.description) ? `<div class="cl-sub">${esc(String(c.detail || c.description).slice(0, 200))}</div>` : ''}</td><td>${fmtBA(c.before)} &rarr; ${fmtBA(c.after)}${c.delta_pct ? `<div class="cl-sub">${esc(fmtDelta(c.delta_pct))}</div>` : ''}</td></tr>`).join('')}</table>` : '<div class="cl-empty">No changes logged yet.</div>';
+}
+
+function renderBench() {
+  const el = document.getElementById('cl-bench');
+  const meta = document.getElementById('cl-bench-summary');
+  if (!el) return;
+  const nodes = (S.data || {}).nodes || [];
+  const fastest = nodes.filter((n) => n.last_task && n.last_task.tok_s != null).sort((a, b) => b.last_task.tok_s - a.last_task.tok_s)[0];
+  if (meta) meta.textContent = fastest ? `${fastest.name || fastest.id} ${num(fastest.last_task.tok_s)} tok/s last` : 'no recent runs';
+  const tr = nodes.map((n) => {
+    const t = n.last_task || {};
+    const loaded = ((n.ollama_info || {}).loaded || []).map((m) => m.name).join(', ') || '—';
+    const vram = n.vram_total_gb ? `${num(n.vram_used_gb, 1)}/${num(n.vram_total_gb, 1)} GB` : '—';
+    return `<tr>
+      <td><span class="cl-dot ${statusClass(n.status)}"></span> ${esc(n.name || n.id)}</td>
+      <td>${esc(String(n.role || '').replace(/-/g, ' '))}</td>
+      <td>${t.model ? esc(t.model) : '—'}</td>
+      <td>${t.tok_s != null ? `${num(t.tok_s)} tok/s` : '—'}</td>
+      <td>${t.ts ? ago(t.ts) : '—'}</td>
+      <td>${esc(vram)}</td>
+      <td class="cl-sub">${esc(loaded)}</td>
+    </tr>`;
+  }).join('');
+  el.innerHTML = `
+    <p class="cl-sub">Last completed generate on each compute node, from the live cluster feed. Open a node card and use the Performance tab for history. The cluster bench CLI writes fuller reports on the manager.</p>
+    <div class="cl-table-wrap"><table class="cl-table">
+      <tr><th>node</th><th>role</th><th>last model</th><th>speed</th><th>when</th><th>VRAM</th><th>loaded now</th></tr>
+      ${tr || '<tr><td colspan="7"><div class="cl-empty">no compute nodes</div></td></tr>'}
+    </table></div>`;
+}
+
+function renderLogOverview() {
+  const el = document.getElementById('cl-log-overview');
+  const meta = document.getElementById('cl-log-summary');
+  if (!el) return;
+  const d = S.data || {};
+  const events = [];
+  for (const n of (d.nodes || [])) {
+    if (n.current_task) events.push({ ts: d.ts, level: 'ok', msg: `${n.name || n.id}: running ${n.current_task}` });
+    if (n.last_task) events.push({ ts: n.last_task.ts, level: '', msg: `${n.name || n.id}: last ${n.last_task.model || ''} ${n.last_task.tok_s != null ? num(n.last_task.tok_s) + ' tok/s' : ''}`.trim() });
+    for (const a of (n.alerts || [])) {
+      const msg = typeof a === 'string' ? a : (a.msg || a.message || '');
+      events.push({ ts: a.ts || a.time, level: a.level || 'warn', msg: `${n.name || n.id}: ${msg}` });
+    }
+  }
+  for (const j of ((S.offload || {}).recent_jobs || []).slice(-8)) {
+    events.push({ ts: j.ts, level: String(j.status || '') === 'done' ? 'ok' : 'warn', msg: `offload ${j.tool || 'job'} ${j.status || ''} · saved ${fmtTok(j.frontier_tokens_saved_est)}` });
+  }
+  events.sort((a, b) => (Date.parse(b.ts) || 0) - (Date.parse(a.ts) || 0));
+  const top = events.slice(0, 12);
+  if (meta) meta.textContent = top.length ? `${top.length} recent` : 'idle';
+  if (!top.length) {
+    el.innerHTML = '<div class="cl-empty">No recent cluster activity. Click a node for its live log.</div>';
+    return;
+  }
+  el.innerHTML = `<ul class="cl-activity">${top.map((e) => `<li class="${esc(e.level)}"><span class="cl-sub">${esc(e.ts ? ago(e.ts) : '')}</span> ${esc(e.msg)}</li>`).join('')}</ul>
+    <p class="cl-sub">Per-device live logs stay on the Activity tab of each node card.</p>`;
 }
 
 function openOnboard() {

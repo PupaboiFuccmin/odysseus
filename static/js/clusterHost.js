@@ -249,6 +249,52 @@ function addModelRow(listEl, m, host, { routed = false } = {}) {
   listEl.appendChild(row);
 }
 
+
+function workerLane(w) {
+  const role = String(w.role || '').toLowerCase();
+  if (role === 'gpu-worker' || role.includes('gpu-worker')) return 'gpu';
+  if (role.includes('igpu') || role.includes('cpu')) return 'igpu';
+  const gpu = `${w.gpu || ''} ${w.gpu_short || ''} ${w.gpu_vendor || ''}`;
+  if (/rtx|gtx|geforce|tesla|quadro|radeon\s*rx|arc\s*a\d/i.test(gpu)) return 'gpu';
+  if (/\bigpu\b|680m|iris xe|uhd graphics|radeon graphics/i.test(gpu)) return 'igpu';
+  return 'igpu';
+}
+
+function addWorkerLane(listEl, q, key, title, laneWorkers) {
+  if (!laneWorkers.length) return;
+  const total = laneWorkers.reduce((n, w) => n + ((w.models || []).length), 0);
+  const open = addHeader(listEl, {
+    key,
+    title,
+    subtitle: laneWorkers.length + ' machine' + (laneWorkers.length === 1 ? '' : 's') + ' · ' + total + ' model' + (total === 1 ? '' : 's'),
+    extraClass: 'clh-top',
+  });
+  if (!open) return;
+  laneWorkers.forEach(w => {
+    const models = (w.models || []).filter(m =>
+      !q || matchesQuery(q, m.id, m.display, m.route_model, w.label, w.name));
+    const wopen = addHeader(listEl, {
+      key: 'worker:' + w.id,
+      title: w.label || w.name,
+      subtitle: w.online ? ((models.length || (w.models || []).length) + ' model' + ((models.length || (w.models || []).length) === 1 ? '' : 's')) : 'offline',
+      extraClass: 'clh-sub' + (w.online ? '' : ' offline'),
+    });
+    if (!wopen) return;
+    const group = document.createElement('div');
+    group.className = 'clh-group clh-sub-group';
+    const tmp = document.createElement('div');
+    models.forEach(m => addModelRow(tmp, m, w));
+    while (tmp.firstChild) group.appendChild(tmp.firstChild);
+    if (!group.childElementCount) {
+      const empty = document.createElement('div');
+      empty.className = 'clh-empty';
+      empty.textContent = w.online ? 'No chat models reported' : 'Offline — models will show when this worker is back';
+      group.appendChild(empty);
+    }
+    listEl.appendChild(group);
+  });
+}
+
 function rebuildList(listEl, fromUs) {
   if (!listEl || !hosts) return;
   if (rebuilding) return;
@@ -303,52 +349,30 @@ function rebuildList(listEl, fromUs) {
       }
     }
 
-    // Workers (collapsible), with a sub-group per worker machine
+    // Workers, split by role: GPU workers vs CPU / iGPU workers, with a sub-group per machine
     const visibleWorkers = workers.filter(w => {
       if (!q) return true;
-      if (matchesQuery(q, w.id, w.name, w.label, w.short_label, 'workers')) return true;
+      if (matchesQuery(q, w.id, w.name, w.label, w.short_label, 'workers', 'gpu', 'igpu', 'cpu')) return true;
       return (w.models || []).some(m => matchesQuery(q, m.id, m.display, m.route_model, w.label));
     });
-    if (visibleWorkers.length || (!q && workers.length === 0)) {
-      const total = visibleWorkers.reduce((n, w) => n + ((w.models || []).length), 0);
+    const gpuWorkers = visibleWorkers.filter(w => workerLane(w) === 'gpu');
+    const igpuWorkers = visibleWorkers.filter(w => workerLane(w) !== 'gpu');
+    if (!visibleWorkers.length && !q && workers.length === 0) {
       const open = addHeader(listEl, {
         key: 'workers',
         title: 'Workers',
-        subtitle: visibleWorkers.length ? (visibleWorkers.length + ' machine' + (visibleWorkers.length === 1 ? '' : 's') + ' · ' + total + ' model' + (total === 1 ? '' : 's')) : 'none yet',
+        subtitle: 'none yet',
         extraClass: 'clh-top',
       });
       if (open) {
-        if (!visibleWorkers.length) {
-          const empty = document.createElement('div');
-          empty.className = 'clh-empty';
-          empty.textContent = 'No worker machines yet. They appear here from devices.json.';
-          listEl.appendChild(empty);
-        }
-        visibleWorkers.forEach(w => {
-          const models = (w.models || []).filter(m =>
-            !q || matchesQuery(q, m.id, m.display, m.route_model, w.label, w.name));
-          const wopen = addHeader(listEl, {
-            key: 'worker:' + w.id,
-            title: w.label || w.name,
-            subtitle: w.online ? ((models.length || (w.models || []).length) + ' model' + ((models.length || (w.models || []).length) === 1 ? '' : 's')) : 'offline',
-            extraClass: 'clh-sub' + (w.online ? '' : ' offline'),
-          });
-          if (!wopen) return;
-          const group = document.createElement('div');
-          group.className = 'clh-group clh-sub-group';
-          const tmp = document.createElement('div');
-          models.forEach(m => addModelRow(tmp, m, w));
-          while (tmp.firstChild) group.appendChild(tmp.firstChild);
-          if (!group.childElementCount) {
-            const empty = document.createElement('div');
-            empty.className = 'clh-empty';
-            empty.textContent = w.online ? 'No chat models reported' : 'Offline — models will show when this worker is back';
-            group.appendChild(empty);
-          }
-          listEl.appendChild(group);
-        });
+        const empty = document.createElement('div');
+        empty.className = 'clh-empty';
+        empty.textContent = 'No worker machines yet. They appear here from devices.json.';
+        listEl.appendChild(empty);
       }
     }
+    addWorkerLane(listEl, q, 'gpu-workers', 'GPU workers', gpuWorkers);
+    addWorkerLane(listEl, q, 'igpu-workers', 'CPU / iGPU workers', igpuWorkers);
 
     if (q && !listEl.querySelector('.clh-row')) {
       const empty = document.createElement('div');
