@@ -1,13 +1,17 @@
 // static/sw.js — Odysseus PWA Service Worker
 // Strategy:
-//   - HTML (navigation): network-first, cache fallback. Code graph updates
-//     need the current app shell on the reload the user actually performs.
-//   - JS/CSS (/static/*.js|.css): network-first, cache fallback for offline.
-//     (So code/style edits show up on a normal reload, no manual cache clear.)
+//   - HTML (navigations and index.html): network-first with cache: 'no-store',
+//     cache fallback only when offline. A new deploy must show up on the
+//     reload the user actually performs.
+//   - JS/CSS (/static/*.js|.css), including the Cluster tab assets: same
+//     network-first + no-store, cache fallback for offline.
 //   - Other static assets (images/fonts/libs): cache-first with bg refresh.
 //   - API / non-GET: never cached.
-// Bump CACHE_NAME whenever the precache list or SW logic changes.
-const CACHE_NAME = 'odysseus-v1161-pr40-editor-precache';
+// SW_VERSION is the deploy id. Bump it with the Cluster tab cache-buster in
+// index.html (cluster.js?v=… and this file's register() query) so a new
+// worker is installed and old caches are dropped on activate.
+const SW_VERSION = '20261129ui4';
+const CACHE_NAME = 'odysseus-' + SW_VERSION;
 
 // KaTeX resolves these from its own stylesheet, so caching the CSS without them
 // gives offline math fallback glyphs instead of proper typesetting.
@@ -526,6 +530,33 @@ async function cachedStaticFile(request) {
   return candidates.find(variesOnlyOnOrigin) || Response.error();
 }
 
+function networkFirst(request, fallbackUrl) {
+  return caches.open(CACHE_NAME).then(async cache => {
+    const cached = await cache.match(request) || (fallbackUrl ? await cache.match(fallbackUrl) : null);
+    try {
+      const res = await fetch(request, { cache: 'no-store' });
+      if (res && res.ok) {
+        cache.put(request, res.clone()).catch(() => {});
+        if (fallbackUrl && fallbackUrl !== request.url) {
+          cache.put(fallbackUrl, res.clone()).catch(() => {});
+        }
+      }
+      return res;
+    } catch (err) {
+      if (cached) return cached;
+      const staticCached = await cachedStaticFile(request);
+      if (staticCached && staticCached.status !== 0) return staticCached;
+      throw err;
+    }
+  });
+}
+
+function isAppNavigation(request, url) {
+  if (request.method !== 'GET') return false;
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/static/')) return false;
+  return request.mode === 'navigate' || url.pathname === '/' || /\/index\.html$/.test(url.pathname);
+}
+
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
 
@@ -534,35 +565,20 @@ self.addEventListener('fetch', (e) => {
   // Only this origin's own files are cached; anything else goes to the network.
   if (url.origin !== self.location.origin) return;
 
-  // HTML navigation: network-first app shell — but ONLY for the SPA root.
-  // Other navigations (e.g. a deep-linked /static/*.html page) must go to the
-  // network/static handlers below; otherwise every navigation was served the
-  // app index, replacing the page the user actually asked for.
-  if (e.request.mode === 'navigate' && url.pathname === '/') {
-    e.respondWith(
-      caches.open(CACHE_NAME).then(async cache => {
-        const cached = await cache.match('/');
-        return fetch(e.request).then(res => {
-          if (res && res.ok) cache.put('/', res.clone());
-          return res;
-        }).catch(() => cached);
-      })
-    );
+  // App shell / SPA routes (/, /cluster, /login, index.html): network-first
+  // so a deploy is visible on a normal reload. Do not rewrite other URLs to
+  // '/' — a deep-linked /static/*.html page must stay itself.
+  if (isAppNavigation(e.request, url)) {
+    const fallback = url.pathname === '/' ? '/' : (url.pathname === '/index.html' ? '/index.html' : '/');
+    e.respondWith(networkFirst(e.request, fallback));
     return;
   }
 
-  // JS/CSS: network-first — always try the network so code/style edits show up
-  // on a normal reload; fall back to cache only when offline.
+  // JS/CSS, including Cluster tab assets: network-first with no-store so a
+  // new cache-buster (or the same URL with new bytes) is used immediately.
+  // Fall back to cache only when offline (ignore Vary: Origin on precache).
   if (url.pathname.startsWith('/static/') && /\.(js|css)(\?|$)/.test(url.pathname + url.search)) {
-    e.respondWith(
-      fetch(e.request).then(res => {
-        if (res && res.ok) {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then(cache => cache.put(e.request, copy)).catch(() => {});
-        }
-        return res;
-      }).catch(() => cachedStaticFile(e.request))
-    );
+    e.respondWith(networkFirst(e.request));
     return;
   }
 

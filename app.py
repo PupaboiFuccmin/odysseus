@@ -544,6 +544,11 @@ class _RevalidatingStatic(StaticFiles):
         resp = await super().get_response(path, scope)
         if path.endswith((".js", ".css", ".html")):
             resp.headers["Cache-Control"] = "no-cache"
+        # Allow the worker at /static/sw.js to control the SPA root so a
+        # deploy is visible on a normal navigation, not only under /static/.
+        if path == "sw.js" or path.endswith("/sw.js"):
+            resp.headers["Service-Worker-Allowed"] = "/"
+            resp.headers["Cache-Control"] = "no-cache"
         return resp
 
 

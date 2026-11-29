@@ -40,6 +40,21 @@ Counts below are `git diff --numstat origin/dev...HEAD` for files outside `contr
 | `README.md` | 12 / 0 (plus this link) | Short "Optional: Multi-Machine Cluster Network" section pointing at the guide, the personal note, and these developer notes. | Documentation only. |
 | `tests/test_cluster_feature.py` | 212 / 0 | Behavioral tests for the disabled default, mock mode, completion-gate helper, host catalog, session banner, onboarding advisor, and SSE provenance payload. | Tests assert the off-by-default behavior as well as the enabled paths. |
 
+## Service worker updates
+
+The Cluster tab (and any other bind-mounted or frequently bumped `/static` asset) will look unchanged after a reload if the installed service worker or the HTTP cache of the app shell keeps an old `index.html` (and therefore old `?v=` URLs).
+
+This branch makes the worker update-safe, which also benefits a stock Odysseus install:
+
+- `SW_VERSION` in `static/sw.js` (and the `register()` query in `index.html`) should be bumped with the Cluster cache-buster (`cluster.js?v=…`). That changes `CACHE_NAME`, so activate drops old caches.
+- The page registers with `{ scope: '/', updateViaCache: 'none' }` and reloads once on `controllerchange` (only if a controller was already present).
+- `GET /static/sw.js` sends `Service-Worker-Allowed: /` so the worker can control the SPA root, not only `/static/`.
+- Navigations and JS/CSS (including Cluster tab assets) are network-first with `cache: 'no-store'`, falling back to the Cache API only when offline. Images/fonts/libs stay cache-first.
+- Install calls `skipWaiting()`; activate calls `clients.claim()` and deletes other cache names.
+- HTML responses from `serve_html_with_nonce` use `Cache-Control: no-cache`.
+
+Offline behavior is otherwise unchanged (precache lists, the Vary-Origin static fallback, cache-first for non-JS/CSS static files).
+
 ## Architecture
 
 High-level layout of Odysseus, the companion services, and compute nodes (same topology as the [user guide](README.md#architecture)):
