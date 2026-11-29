@@ -10,7 +10,7 @@
 // SW_VERSION is the deploy id. Bump it with the Cluster tab cache-buster in
 // index.html (cluster.js?v=… and this file's register() query) so a new
 // worker is installed and old caches are dropped on activate.
-const SW_VERSION = '20261129ui5';
+const SW_VERSION = '20261129ui6';
 const CACHE_NAME = 'odysseus-' + SW_VERSION;
 
 // KaTeX resolves these from its own stylesheet, so caching the CSS without them

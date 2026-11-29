@@ -59,6 +59,9 @@ Offline behavior is otherwise unchanged (precache lists, the Vary-Origin static 
 
 The Cluster rail tab and the **Use Cluster Network** label both open the same inventory (`window.OdysseusCluster.open()`): summary bar, chain-of-command map, grouped cards, and collapsed secondary panels. The switch next to the label only toggles chat routing. `cluster.js` is the only renderer for `#cluster-modal`; `inject()` rebuilds a stale shell that is missing `#cl-summary` / `#cl-map` / `#cl-groups`, and the map is painted after the modal is visible so it does not stay on "Loading map...".
 
+The official Odysseus agent-chat stylesheet sets `details { overflow: hidden }`. The Cluster inventory's scrolling column is a flex container, so once the node cards are taller than the modal that rule can shrink the open map fold to a 2px border and clip the SVG. Cluster CSS overrides this (`#cluster-modal details.cl-fold { overflow: visible; flex-shrink: 0 }`) so the map keeps its height and the panel scrolls.
+
+
 
 ## Architecture
 

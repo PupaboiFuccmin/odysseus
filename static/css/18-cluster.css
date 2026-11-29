@@ -123,3 +123,16 @@ details.cl-task-row summary{cursor:pointer;}
 .cl-mapnode.dragging{cursor:grabbing;}
 .cl-fold-map>summary{flex-wrap:wrap;}
 .cl-fold-map #cl-map-reset{flex-shrink:0;margin-left:0;min-height:32px;}
+
+/* Official Odysseus agent-chat CSS sets details { overflow: hidden; transition: all }.
+   .cl-main is a flex column, so once the node cards are taller than the modal those
+   rules shrink the open map fold to a 2px border and clip the SVG (which stays in
+   the DOM at full size). Keep folds at their natural height and let .cl-main scroll. */
+#cluster-modal details.cl-fold{
+  overflow:visible;
+  flex-shrink:0;
+  transition:none;
+  margin:0;
+}
+#cluster-modal details.cl-fold[open]>:not(summary){animation:none;}
+#cluster-modal .cl-groups{flex-shrink:0;}
