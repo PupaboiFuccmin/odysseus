@@ -89,7 +89,16 @@ const logo = (v) => LOGOS[(v || '').toLowerCase()] || '';
 const ICON = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="5" rx="1"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/><path d="M12 7v4M5 16v-2a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v2"/></svg>`;
 
 // ---------- shell injection
+function shellIsCurrent() {
+  const m = document.getElementById('cluster-modal');
+  return !!(m && m.querySelector('#cl-summary') && m.querySelector('#cl-map') && m.querySelector('#cl-groups'));
+}
+
 function inject() {
+  // If an older or foreign renderer left a Cluster modal without the map
+  // shell, tear it down and rebuild so only this layout owns the container.
+  const existing = document.getElementById('cluster-modal');
+  if (existing && !shellIsCurrent()) existing.remove();
   if (document.getElementById('cluster-modal')) return;
   const railRef = document.getElementById('rail-compare') || document.getElementById('rail-cookbook');
   if (railRef && !document.getElementById('rail-cluster')) {
@@ -221,12 +230,29 @@ function laneOf(n) {
 }
 
 function toggle() { if (S.open) close(); else open(); }
+function paintMapWhenVisible() {
+  const modal = document.getElementById('cluster-modal');
+  const el = document.getElementById('cl-map');
+  if (!modal || modal.classList.contains('hidden') || !el || !S.data) return;
+  const fold = el.closest('details[data-fold="map"]');
+  if (fold && !fold.open) fold.open = true;
+  const svg = el.querySelector('svg');
+  const h = el.getBoundingClientRect().height;
+  if (!svg || h < 80) renderMap(true);
+}
+
 function open() {
   inject();
   document.getElementById('cluster-modal').classList.remove('hidden');
   S.open = true;
   document.getElementById('rail-cluster')?.classList.add('active');
-  refresh(true);
+  const done = refresh(true);
+  Promise.resolve(done).finally(() => {
+    requestAnimationFrame(() => {
+      paintMapWhenVisible();
+      requestAnimationFrame(paintMapWhenVisible);
+    });
+  });
   S.timers.push(setInterval(() => refresh(false), 5000));
   S.timers.push(setInterval(() => { if (S.sel && S.tab === 'activity') loadLog(false); }, 2500));
 }
@@ -310,6 +336,7 @@ function restoreView(snap, { allowSide } = {}) {
 function render() {
   const d = S.data;
   if (!d) return;
+  if (!shellIsCurrent()) inject();
   const snap = rememberView();
   const src = (d.sources || []).join(' + ') || 'none';
   const sb = document.getElementById('cl-sources');
@@ -327,6 +354,7 @@ function render() {
   renderBench();
   renderLogOverview();
   restoreView(snap);
+  if (S.open) requestAnimationFrame(paintMapWhenVisible);
 }
 
 function renderSummary() {

@@ -19,3 +19,6 @@
 .cluster-net-toggle.on .cnt-switch { background: color-mix(in srgb, var(--green, #3fb950) 30%, transparent); border-color: var(--green, #3fb950); }
 .cluster-net-toggle.on .cnt-switch span { left: 14px; background: var(--green, #3fb950); }
 body.cluster-net-on .chat-input-top > .model-picker-wrap { display: none !important; }
+
+.cluster-net-toggle .cnt-label { cursor: pointer; }
+.cluster-net-toggle .cnt-switch { cursor: pointer; }

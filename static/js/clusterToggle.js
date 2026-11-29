@@ -81,8 +81,15 @@ function render() {
     btn.id = 'cluster-net-toggle';
     btn.className = 'cluster-net-toggle';
     btn.setAttribute('role', 'switch');
-    btn.innerHTML = '<span class="cnt-dot" aria-hidden="true"></span><span class="cnt-label">Use Cluster Network</span><span class="cnt-switch" aria-hidden="true"><span></span></span>';
-    btn.addEventListener('click', () => setOn(!on, true));
+    btn.innerHTML = '<span class="cnt-dot" aria-hidden="true"></span><span class="cnt-label">Use Cluster Network</span><span class="cnt-switch" aria-hidden="true" title="Route chats through the cluster"><span></span></span>';
+    btn.addEventListener('click', (e) => {
+      if (e.target.closest('.cnt-switch')) { setOn(!on, true); return; }
+      // The label opens the same Cluster inventory the rail tab uses
+      // (summary, map, grouped cards). The switch still only toggles routing.
+      if (window.OdysseusCluster && typeof window.OdysseusCluster.open === 'function') {
+        window.OdysseusCluster.open();
+      }
+    });
     const picker = document.getElementById('model-picker-wrap');
     top.insertBefore(btn, picker || top.firstChild);
   }
@@ -90,8 +97,8 @@ function render() {
   btn.classList.toggle('on', on);
   btn.classList.toggle('unhealthy', !!cfg && !cfg.healthy);
   btn.title = on
-    ? `Cluster Network ON: chats go to the cluster (bridge ${cfg && cfg.healthy ? 'online' : 'NOT reachable'}). Click to use a single model.`
-    : 'Cluster Network OFF: chats use the model picked below. Click to route chats through the cluster.';
+    ? `Cluster Network ON: chats go to the cluster (bridge ${cfg && cfg.healthy ? 'online' : 'NOT reachable'}). Click the name to open the Cluster panel; use the switch to turn routing off.`
+    : 'Cluster Network OFF: chats use the model picked below. Click the name to open the Cluster panel; use the switch to route chats through the cluster.';
   document.body.classList.toggle('cluster-net-on', on);
   const pbtn = document.getElementById('model-picker-btn');
   if (pbtn) { pbtn.disabled = on; pbtn.setAttribute('aria-disabled', String(on)); }

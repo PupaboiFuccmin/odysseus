@@ -55,6 +55,11 @@ This branch makes the worker update-safe, which also benefits a stock Odysseus i
 
 Offline behavior is otherwise unchanged (precache lists, the Vary-Origin static fallback, cache-first for non-JS/CSS static files).
 
+## Cluster inventory entry points
+
+The Cluster rail tab and the **Use Cluster Network** label both open the same inventory (`window.OdysseusCluster.open()`): summary bar, chain-of-command map, grouped cards, and collapsed secondary panels. The switch next to the label only toggles chat routing. `cluster.js` is the only renderer for `#cluster-modal`; `inject()` rebuilds a stale shell that is missing `#cl-summary` / `#cl-map` / `#cl-groups`, and the map is painted after the modal is visible so it does not stay on "Loading map...".
+
+
 ## Architecture
 
 High-level layout of Odysseus, the companion services, and compute nodes (same topology as the [user guide](README.md#architecture)):
