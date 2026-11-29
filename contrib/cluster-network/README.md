@@ -25,7 +25,7 @@ As AI keeps getting better, I think the need for Python libraries and high-level
    - Device cards showing hardware badges, temperatures, power (Watts), VRAM usage, active tasks, loaded/installed Ollama models, and non-LLM devices (routers, handheld/browser controllers, 3D printers, power meters).
    - Side inspector with live logs, task submission, task history (tok/s, J/tok, reviewer verdicts), model stats, and performance time-series charts with a change log.
    - Built-in **Add device** panel for pasting hardware probe output and registering new devices without `sudo`.
-   - The Cluster tab has a summary bar, role-grouped device cards (Manager, GPU workers, CPU/iGPU workers, Controllers/remote), and a chain-of-command map whose nodes can be dragged (mouse or touch). Positions stay in the browser; **Reset layout** restores the default. The map paints as soon as node data arrives and updates in place on polls so it does not flicker. Less-used panels (offload, benchmarks, Add device, activity log) are collapsed.
+   - The Cluster tab has a summary bar, role-grouped device cards (Manager, GPU workers, CPU/iGPU workers, Controllers/remote), and a chain-of-command map whose nodes can be dragged (mouse or touch). Positions stay in the browser; **Reset layout** restores the default. The map paints as soon as node data arrives, keeps a reserved height so it does not collapse to a thin line, and updates in place on polls without jumping the scroll or fold state. Less-used panels (offload, benchmarks, Add device, activity log) are collapsed.
 
 2. **Use Cluster Network Toggle (Chat Routing)**
    - Adds a **Use Cluster Network** switch directly above the chat model picker (on by default when enabled).

@@ -31,6 +31,7 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({
 }[c]));
 const num = (v, d = 1) => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)))
   ? '—' : Number(v).toFixed(d).replace(/\.0+$/, '');
+const na = (v, d = 1, suffix = '') => { const s = num(v, d); return s === '—' ? 'n/a' : s + suffix; };
 const ago = (ts) => {
   if (!ts) return '—';
   const s = (Date.now() - new Date(ts).getTime()) / 1000;
@@ -207,11 +208,15 @@ function laneOf(n) {
   if (n.role === 'manager' || n.is_host) return 'manager';
   const role = String(n.role || n.type || '').toLowerCase();
   if (role === 'gpu-worker' || role.includes('gpu-worker')) return 'gpu';
-  if (role.includes('cpu') || role.includes('igpu')) return 'igpu';
-  const gpu = String((n.hardware || {}).gpu || '');
+  if (role === 'cpu-worker' || role.includes('cpu-worker') || role.includes('igpu')) return 'igpu';
+  const gpu = String((n.hardware || {}).gpu || n.gpu || '');
   if (/rtx|gtx|geforce|tesla|quadro|radeon\s*rx|arc\s*a\d/i.test(gpu)) return 'gpu';
   if (/\bigpu\b|680m|iris xe|uhd graphics|radeon graphics/i.test(gpu)) return 'igpu';
   if ((n.type && n.type !== 'compute') || n.role === 'controller' || n.role === 'network' || n.role === 'remote') return 'remote';
+  // Discrete cards with real VRAM (a GTX 1080, etc.) even if the role is a generic "worker".
+  const vram = Number(n.vram_total_gb || (n.hardware || {}).vram_gb || 0);
+  if (vram >= 4 && !/\bigpu\b/i.test(gpu)) return 'gpu';
+  if (/nvidia|geforce|radeon/i.test(gpu) && !/\bigpu\b|680m|iris xe|uhd graphics/i.test(gpu)) return 'gpu';
   return 'igpu';
 }
 
@@ -276,9 +281,36 @@ function statusClass(st) {
   return 'bad';
 }
 
+function rememberView() {
+  const main = document.querySelector('#cluster-modal .cl-main');
+  const side = document.getElementById('cl-side');
+  const folds = {};
+  document.querySelectorAll('#cluster-modal details[data-fold]').forEach((el) => {
+    if (el.dataset.fold) folds[el.dataset.fold] = el.open;
+  });
+  return { main: main ? main.scrollTop : 0, side: side ? side.scrollTop : 0, folds, sideOpen: !!(side && side.classList.contains('open')) };
+}
+
+function restoreView(snap, { allowSide } = {}) {
+  if (!snap) return;
+  document.querySelectorAll('#cluster-modal details[data-fold]').forEach((el) => {
+    if (el.dataset.fold && Object.prototype.hasOwnProperty.call(snap.folds, el.dataset.fold)) {
+      el.open = snap.folds[el.dataset.fold];
+    }
+  });
+  const side = document.getElementById('cl-side');
+  if (side && !allowSide) {
+    side.classList.toggle('open', snap.sideOpen);
+  }
+  const main = document.querySelector('#cluster-modal .cl-main');
+  if (main) main.scrollTop = snap.main;
+  if (side) side.scrollTop = snap.side;
+}
+
 function render() {
   const d = S.data;
   if (!d) return;
+  const snap = rememberView();
   const src = (d.sources || []).join(' + ') || 'none';
   const sb = document.getElementById('cl-sources');
   if (sb) {
@@ -294,6 +326,7 @@ function render() {
   renderOffload();
   renderBench();
   renderLogOverview();
+  restoreView(snap);
 }
 
 function renderSummary() {
@@ -399,10 +432,10 @@ function card(n) {
       <div class="cl-hw-row">${logo(hw.os_vendor)}<span>${esc(hw.os || '')} · RAM ${esc(ram)} · ${esc(n.backend || '')} · Ollama ${esc(ol.version || '?')}</span></div>
     </div>
     <div class="cl-stats">
-      <div class="cl-stat" title="${esc(n.power_note || '')}"><b>${num(n.power_w)}</b><span>Watts</span></div>
-      <div class="cl-stat"><b>${num(n.gpu_temp_c, 0)}&deg;</b><span>GPU &deg;C</span></div>
-      <div class="cl-stat"><b>${num(n.gpu_util_pct, 0)}%</b><span>GPU util</span></div>
-      <div class="cl-stat"><b>${n.queue_depth ?? '—'}</b><span>Queue</span></div>
+      <div class="cl-stat" title="${esc(n.power_note || '')}"><b>${na(n.power_w)}</b><span>Watts</span></div>
+      <div class="cl-stat"><b>${na(n.gpu_temp_c, 0, '&deg;')}</b><span>GPU &deg;C</span></div>
+      <div class="cl-stat"><b>${na(n.gpu_util_pct, 0, '%')}</b><span>GPU util</span></div>
+      <div class="cl-stat"><b>${n.queue_depth ?? 'n/a'}</b><span>Queue</span></div>
     </div>
     ${n.vram_total_gb ? `<div class="cl-sub">VRAM ${num(vramUsed, 1)} / ${num(n.vram_total_gb, 1)} GB</div><div class="cl-bar"><i style="width:${pct(vramUsed, n.vram_total_gb)}%"></i></div>` : ''}
     <div class="cl-task" title="${esc(n.current_task || '')}">${n.current_task ? 'Running: ' + esc(n.current_task) : (n.last_task ? `idle · last: ${esc(n.last_task.model)} ${num(n.last_task.tok_s)} tok/s ${ago(n.last_task.ts)}` : 'idle')}</div>
@@ -840,7 +873,7 @@ function mountMap(el, d, layout) {
   }).join('');
   // Build off-DOM so a failed parse cannot leave the existing map blank.
   const next = document.createElement('div');
-  next.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="height:auto;max-height:380px;touch-action:none" preserveAspectRatio="xMidYMid meet">
+  next.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="touch-action:none" preserveAspectRatio="xMidYMid meet">
     <defs>${markers}</defs>
     ${legend}
     ${paths}
@@ -939,13 +972,41 @@ function bindMapNodeDrag(g, svg, el, d, known) {
 
 // ---------- side panel
 function node() { return (S.data?.nodes || []).find((n) => n.id === S.sel); }
+function markSelected(id) {
+  document.querySelectorAll('#cluster-modal .cl-card').forEach((c) => {
+    c.classList.toggle('selected', c.dataset.id === id);
+  });
+}
+
+function deselect() {
+  const snap = rememberView();
+  S.sel = null;
+  const side = document.getElementById('cl-side');
+  if (side) { side.classList.remove('open'); side.dataset.panel = ''; }
+  markSelected(null);
+  renderMap();
+  restoreView({ ...snap, sideOpen: false });
+}
+
 function select(id, keepFilter = false) {
   if (S.sel !== id) { S.logLines = []; S.logSince = ''; S.metrics = null; }
   if (!keepFilter) S.logFilter = null;
+  const snap = rememberView();
   S.sel = id;
-  document.getElementById('cl-side').classList.add('open');
-  render();
+  const side = document.getElementById('cl-side');
+  if (side) side.classList.add('open');
+  markSelected(id);
+  renderMap();
   renderSide();
+  restoreView({ ...snap, sideOpen: true }, { allowSide: true });
+  const main = document.querySelector('#cluster-modal .cl-main');
+  const card = main && main.querySelector(`.cl-card[data-id="${CSS.escape(id)}"]`);
+  if (card) {
+    const cr = card.getBoundingClientRect(), mr = main.getBoundingClientRect();
+    if (cr.bottom > mr.bottom - 8 || cr.top < mr.top + 8) {
+      card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
 }
 
 function renderDeviceSide(dv, side) {
@@ -957,7 +1018,7 @@ function renderDeviceSide(dv, side) {
       ${dv.checks.map((c) => `<tr><td>${esc(c.target)}</td><td>${esc(c.port ?? '—')}</td><td>${num(c.rtt_ms, 2)} ms</td><td>${c.reachable ? '<span class="cl-badge ok">up</span>' : '<span class="cl-badge bad">down</span>'}</td></tr>`).join('')}</table>` : ''}
     <h5 style="margin:10px 0 4px">Flows through this device</h5>
     ${(S.data.flows || []).filter((f) => f.via === dv.id || f.from === dv.id || f.to === dv.id).map((f) => `<div class="cl-alert"><b style="color:${COLORS[f.color]}">${esc(f.label)}</b> ${esc(f.direction)} &middot; ${esc(f.status)} &middot; ${esc(f.detail || '')}</div>`).join('') || '<div class="cl-empty">none</div>'}`;
-  side.querySelector('#cl-side-close').addEventListener('click', () => { S.sel = null; side.classList.remove('open'); render(); });
+  side.querySelector('#cl-side-close').addEventListener('click', () => { deselect(); });
 }
 
 function renderSide() {
@@ -971,7 +1032,7 @@ function renderSide() {
       <button class="cl-btn" style="margin-left:auto" id="cl-side-close">&times;</button></div>
     <div class="cl-tabs">${tabs.map(([k, l]) => `<button data-t="${k}" class="${S.tab === k ? 'active' : ''}">${l}</button>`).join('')}</div>
     <div id="cl-tab"></div>`;
-  side.querySelector('#cl-side-close').addEventListener('click', () => { S.sel = null; side.classList.remove('open'); render(); });
+  side.querySelector('#cl-side-close').addEventListener('click', () => { deselect(); });
   side.querySelectorAll('.cl-tabs button').forEach((b) => b.addEventListener('click', () => { S.tab = b.dataset.t; renderSide(); }));
   ({ activity: tabActivity, tasks: tabTasks, models: tabModels, perf: tabPerf })[S.tab]?.();
 }
@@ -1326,9 +1387,7 @@ function renderOnboard(side) {
     </form>
     <div id="cl-onboard-result"></div>`;
   side.dataset.panel = 'onboard';
-  side.querySelector('#cl-side-close').addEventListener('click', () => {
-    S.sel = null; side.dataset.panel = ''; side.classList.remove('open'); render();
-  });
+  side.querySelector('#cl-side-close').addEventListener('click', () => { deselect(); });
   side.querySelector('#cl-onboard-file').addEventListener('change', (e) => {
     const f = e.target.files && e.target.files[0];
     if (!f) return;

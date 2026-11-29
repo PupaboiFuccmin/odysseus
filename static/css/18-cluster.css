@@ -13,7 +13,9 @@
 .cl-badge.bad{color:var(--color-error,var(--red));border-color:currentColor;}
 .cl-badge.mock{color:var(--color-muted);border-style:dashed;}
 .cl-map{border:1px solid var(--border);border-radius:8px;background:var(--panel);padding:6px;}
-.cl-map svg{width:100%;display:block;}
+/* Intrinsic height: width:100% + height:auto with only a viewBox collapses to 0 in a
+   flex column (thin leftover stroke lines). Keep a reserved box so the graph stays visible. */
+.cl-map svg{width:100%;height:min(360px,46vh);min-height:240px;max-height:380px;display:block;}
 .cl-map text{fill:var(--fg);font-size:11px;}
 .cl-map .muted{fill:var(--color-muted);font-size:10px;}
 .cl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,420px));gap:12px;}

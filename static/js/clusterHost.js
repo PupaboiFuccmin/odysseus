@@ -253,13 +253,15 @@ function addModelRow(listEl, m, host, { routed = false } = {}) {
 function workerLane(w) {
   const role = String(w.role || '').toLowerCase();
   if (role === 'gpu-worker' || role.includes('gpu-worker')) return 'gpu';
-  if (role.includes('igpu') || role.includes('cpu')) return 'igpu';
+  if (role === 'cpu-worker' || role.includes('cpu-worker') || role.includes('igpu')) return 'igpu';
   const gpu = `${w.gpu || ''} ${w.gpu_short || ''} ${w.gpu_vendor || ''}`;
   if (/rtx|gtx|geforce|tesla|quadro|radeon\s*rx|arc\s*a\d/i.test(gpu)) return 'gpu';
   if (/\bigpu\b|680m|iris xe|uhd graphics|radeon graphics/i.test(gpu)) return 'igpu';
+  const vram = Number(w.vram_gb || w.vram_total_gb || 0);
+  if (vram >= 4 && !/\bigpu\b/i.test(gpu)) return 'gpu';
+  if (/nvidia|geforce|radeon/i.test(gpu) && !/\bigpu\b|680m|iris xe|uhd graphics/i.test(gpu)) return 'gpu';
   return 'igpu';
 }
-
 function addWorkerLane(listEl, q, key, title, laneWorkers) {
   if (!laneWorkers.length) return;
   const total = laneWorkers.reduce((n, w) => n + ((w.models || []).length), 0);
