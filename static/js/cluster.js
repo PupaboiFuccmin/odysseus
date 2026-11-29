@@ -23,6 +23,7 @@ const S = {
   open: false, data: null, offload: null, offloadOpen: false, sel: null,
   tab: 'activity', logLines: [], logSince: '', logFilter: null,
   timers: [], metrics: null, changes: [], hours: 24,
+  refreshGen: 0, refreshing: false,
 };
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({
@@ -130,7 +131,7 @@ function inject() {
             <summary>Chain of command <span class="cl-fold-meta">Drag a node to rearrange</span>
               <button type="button" class="cl-btn" id="cl-map-reset" title="Restore the default node positions">Reset layout</button>
             </summary>
-            <div class="cl-fold-body"><div class="cl-map" id="cl-map"></div></div>
+            <div class="cl-fold-body"><div class="cl-map" id="cl-map"><div class="cl-empty">Loading map...</div></div></div>
           </details>
           <div class="cl-groups" id="cl-groups"><div class="cl-empty">Loading cluster...</div></div>
           <details class="cl-fold" data-fold="offload">
@@ -234,20 +235,36 @@ function close() {
 }
 
 async function refresh(force) {
+  if (S.refreshing && !force) return;
+  const gen = ++S.refreshGen;
+  S.refreshing = true;
+  // Fetch offload in parallel, but never block the first map paint on it.
+  // A hung /offload must also not hold the refresh lock, or 5s polls would stall.
+  const offloadPromise = api('/offload?n=15').catch(() => null);
   try {
-    const [nodesData, offloadData] = await Promise.all([
-      api('/nodes'),
-      api('/offload?n=15').catch(() => null),
-    ]);
+    const nodesData = await api('/nodes');
+    if (gen !== S.refreshGen) return;
     S.data = nodesData;
-    if (offloadData) S.offload = offloadData;
     render();
     if (S.sel === '_onboard') { /* keep the Add device form across polls */ }
     else if (force && S.sel) renderSide();
     else if (S.sel && (S.tab === 'models' || !node())) renderSide();
   } catch (e) {
+    if (gen !== S.refreshGen) return;
     const box = document.getElementById('cl-groups') || document.getElementById('cl-grid');
-    if (box) box.innerHTML = `<div class="cl-empty">Cluster API unavailable: ${esc(e.message)}</div>`;
+    if (box && !document.querySelector('#cl-map svg')) {
+      box.innerHTML = `<div class="cl-empty">Cluster API unavailable: ${esc(e.message)}</div>`;
+    }
+  } finally {
+    if (gen === S.refreshGen) S.refreshing = false;
+  }
+  const offloadData = await offloadPromise;
+  if (gen !== S.refreshGen) return;
+  if (offloadData) {
+    S.offload = offloadData;
+    renderSummary();
+    renderOffload();
+    renderLogOverview();
   }
 }
 
@@ -530,7 +547,8 @@ function resetMapLayout() {
   try { localStorage.removeItem(MAP_LS); } catch { /* ignore */ }
   S.mapPos = null;
   S.mapDrag = null;
-  renderMap();
+  S.mapTopoKey = null;
+  renderMap(true);
 }
 
 function spreadIds(pos, ids, y, cx, minX, maxX, gap) {
@@ -702,11 +720,89 @@ function updateMapEdges(el, d) {
   });
 }
 
-function renderMap() {
+function mapTopologyKey(d, layout) {
+  const ids = Object.keys(layout.pos || {}).sort().join(',');
+  const flows = (d.flows || []).map((f) => `${f.from}>${f.to}:${f.kind}:${f.color || ''}`).join('|');
+  const kinds = Object.keys(d.flow_kinds || {}).sort().join(',');
+  return `${layout.W}x${layout.H}|${ids}|${flows}|${kinds}`;
+}
+
+function mapNodeInfo(d, layout, id) {
+  const n = (d.nodes || []).find((x) => x.id === id);
+  if (n) return { label: n.name || n.id, sub: `${n.role || ''} · ${n.ip || ''}`.replace(/^[ ·]+/, ''), st: n.status || ((n.ollama_info || {}).reachable ? 'ok' : 'unknown') };
+  const dv = (d.devices || []).find((x) => x.id === id);
+  if (dv) return { label: dv.name || dv.id, sub: `${dv.role || 'remote'} · ${(dv.metrics || {}).mode || dv.ip || ''}`, st: dv.status };
+  if (id === layout.RID) {
+    const r = d.router || {};
+    return { label: r.name || 'Router', sub: `${r.ip || ''} · ${((r.metrics) || {}).latency_ms ?? '—'} ms`, st: r.status || 'unknown' };
+  }
+  return {
+    label: id === 'frontier' ? 'frontier agent' : id,
+    sub: id === 'clients' ? 'CLI · API · Odysseus chat'
+      : id === 'user' ? 'desktop notifications'
+      : id === 'odysseus' ? 'SearXNG · ChromaDB · ntfy'
+      : id === 'frontier' ? 'Claude · Cursor · API'
+      : 'external',
+    st: 'ok',
+  };
+}
+
+function updateMapLive(el, d, layout) {
+  const pos = S.mapPos || {};
+  el.querySelectorAll('.cl-mapnode').forEach((g) => {
+    const id = g.dataset.id;
+    const p = pos[id];
+    if (p) g.setAttribute('transform', `translate(${p.x},${p.y})`);
+    const info = mapNodeInfo(d, layout, id);
+    const rect = g.querySelector('rect');
+    if (rect) {
+      rect.setAttribute('stroke', S.sel === id ? 'var(--color-accent,#e06c75)' : 'var(--border)');
+      rect.setAttribute('stroke-width', S.sel === id ? '2' : '1');
+    }
+    const dot = g.querySelector('.cl-mapdot');
+    if (dot) dot.setAttribute('class', `cl-mapdot ${statusClass(info.st)}`);
+    const texts = g.querySelectorAll('text');
+    if (texts[0] && info.label) texts[0].textContent = info.label;
+    if (texts[1] && info.sub != null) texts[1].textContent = info.sub;
+  });
+  const pairCount = {};
+  (d.flows || []).forEach((f, idx) => {
+    const info = mapEdgePath(f, idx, pos, layout.RID, pairCount);
+    el.querySelectorAll(`path[data-i="${idx}"]`).forEach((p) => {
+      if (!info) return;
+      p.setAttribute('d', info.dpath);
+      if (!p.classList.contains('cl-flow-hit')) {
+        p.setAttribute('class', info.cls);
+        p.setAttribute('stroke', info.color);
+      }
+    });
+  });
+}
+
+function renderMap(force) {
   const d = S.data, el = document.getElementById('cl-map');
-  if (!d || !el) return;
-  if (S.mapDrag) return;
-  const layout = mergeMapPositions(d);
+  if (!el) return;
+  if (!d) return;
+  if (S.mapDrag && !force) return;
+  try {
+    const layout = mergeMapPositions(d);
+    const key = mapTopologyKey(d, layout);
+    const svg = el.querySelector('svg');
+    const nodeCount = svg ? svg.querySelectorAll('.cl-mapnode').length : 0;
+    if (!force && svg && S.mapTopoKey === key && nodeCount === Object.keys(layout.pos).length) {
+      updateMapLive(el, d, layout);
+      return;
+    }
+    if (mountMap(el, d, layout)) S.mapTopoKey = key;
+  } catch (err) {
+    console.warn('cluster map render failed', err);
+    if (!el.querySelector('svg')) {
+      el.innerHTML = `<div class="cl-empty">Map unavailable: ${esc(err && err.message ? err.message : err)}</div>`;
+    }
+  }
+}
+
+function mountMap(el, d, layout) {
   const { W, H, RID, known, managers, workers, controllers, pseudo, hasRouter } = layout;
   const pos = S.mapPos;
   const kinds = d.flow_kinds || {};
@@ -722,14 +818,15 @@ function renderMap() {
   const markers = Object.entries(COLORS).map(([k, c]) => `
     <marker id="cl-arrow-${k}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="${c}"/></marker>
     <marker id="cl-arrow-${k}-r" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="${c}"/></marker>`).join('');
-  const box = (n, label, sub, st, id) => {
+  const box = (id) => {
     const p = pos[id]; if (!p) return '';
+    const info = mapNodeInfo(d, layout, id);
     const w = MAP_BOX.w, h = MAP_BOX.h;
     return `<g class="cl-mapnode" data-id="${esc(id)}" transform="translate(${p.x},${p.y})" style="cursor:grab;touch-action:none">
       <rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="8" fill="var(--bg)" stroke="${S.sel === id ? 'var(--color-accent,#e06c75)' : 'var(--border)'}" stroke-width="${S.sel === id ? 2 : 1}"/>
-      <circle cx="${-w / 2 + 12}" cy="-6" r="4" class="cl-mapdot ${statusClass(st)}"/>
-      <text x="${-w / 2 + 22}" y="-2" font-weight="600">${esc(label)}</text>
-      <text x="${-w / 2 + 12}" y="13" class="muted">${esc(sub)}</text></g>`;
+      <circle cx="${-w / 2 + 12}" cy="-6" r="4" class="cl-mapdot ${statusClass(info.st)}"/>
+      <text x="${-w / 2 + 22}" y="-2" font-weight="600">${esc(info.label)}</text>
+      <text x="${-w / 2 + 12}" y="13" class="muted">${esc(info.sub)}</text></g>`;
   };
   const legendItems = Object.entries(kinds);
   const legendCols = legendItems.length > 5 ? Math.ceil(legendItems.length / 2) : Math.max(legendItems.length, 1);
@@ -741,15 +838,17 @@ function renderMap() {
     const y = 16 + row * 16;
     return `<g transform="translate(${x},${y})"><line x1="0" y1="0" x2="16" y2="0" stroke="${COLORS[v.color] || COLORS.gray}" stroke-width="3"/><text x="20" y="4" class="muted">${esc(v.label)}</text></g>`;
   }).join('');
-  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="height:auto;max-height:380px;touch-action:none" preserveAspectRatio="xMidYMid meet">
+  // Build off-DOM so a failed parse cannot leave the existing map blank.
+  const next = document.createElement('div');
+  next.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="height:auto;max-height:380px;touch-action:none" preserveAspectRatio="xMidYMid meet">
     <defs>${markers}</defs>
     ${legend}
     ${paths}
-    ${controllers.map((n) => box(n, n.name || n.id, `${n.role || 'remote'} · ${(n.metrics || {}).mode || n.ip || ''}`, n.status, n.id)).join('')}
-    ${managers.map((n) => box(n, n.name || n.id, `${n.role} · ${n.ip || ''}`, n.status, n.id)).join('')}
-    ${workers.map((n) => box(n, n.name || n.id, `${n.role} · ${n.ip || ''}`, n.status, n.id)).join('')}
-    ${pseudo.map((id) => box(null, id === 'frontier' ? 'frontier agent' : id, id === 'clients' ? 'CLI · API · Odysseus chat' : id === 'user' ? 'desktop notifications' : id === 'odysseus' ? 'SearXNG · ChromaDB · ntfy' : id === 'frontier' ? 'Claude · Cursor · API' : 'external', 'ok', id)).join('')}
-    ${hasRouter ? box(null, (d.router && d.router.name) || 'Router', `${(d.router && d.router.ip) || ''} · ${((d.router && d.router.metrics) || {}).latency_ms ?? '—'} ms`, (d.router && d.router.status) || 'unknown', RID) : ''}
+    ${controllers.map((n) => box(n.id)).join('')}
+    ${managers.map((n) => box(n.id)).join('')}
+    ${workers.map((n) => box(n.id)).join('')}
+    ${pseudo.map((id) => box(id)).join('')}
+    ${hasRouter ? box(RID) : ''}
   </svg>
   <style>
     .cl-flow{stroke-width:2;opacity:.28;transition:opacity .3s}
@@ -761,6 +860,8 @@ function renderMap() {
     @keyframes cl-dash{to{stroke-dashoffset:-13}}
     @media (prefers-reduced-motion: reduce){.cl-flow.active{animation:none}}
   </style>`;
+  if (!next.querySelector('svg')) return false;
+  el.replaceChildren(...[...next.childNodes]);
   const svg = el.querySelector('svg');
   const tip = document.getElementById('cl-tip');
   el.querySelectorAll('.cl-flow-hit').forEach((p) => {
@@ -782,6 +883,7 @@ function renderMap() {
     });
   });
   el.querySelectorAll('.cl-mapnode').forEach((g) => bindMapNodeDrag(g, svg, el, d, known));
+  return true;
 }
 
 function bindMapNodeDrag(g, svg, el, d, known) {
