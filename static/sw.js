@@ -10,7 +10,7 @@
 // SW_VERSION is the deploy id. Bump it with the Cluster tab cache-buster in
 // index.html (cluster.js?v=… and this file's register() query) so a new
 // worker is installed and old caches are dropped on activate.
-const SW_VERSION = '20261129ui6';
+const SW_VERSION = '20261203up1';
 const CACHE_NAME = 'odysseus-' + SW_VERSION;
 
 // KaTeX resolves these from its own stylesheet, so caching the CSS without them
@@ -63,9 +63,9 @@ const PRECACHE = [
   '/static/css/15-notes.css?v=20261117settingssearch1',
   '/static/css/16-calendar.css?v=20261117settingssearch1',
   '/static/css/17-research.css?v=20261117settingssearch1',
-  '/static/css/18-cluster.css?v=20261122clusternet1',
-  '/static/css/19-cluster-toggle.css?v=20261122clusternet1',
-  '/static/css/20-cluster-host.css?v=20261122clusternet2',
+  '/static/css/18-cluster.css?v=20261129ui6',
+  '/static/css/19-cluster-toggle.css?v=20261129ui5',
+  '/static/css/20-cluster-host.css?v=20261129ui2',
   '/static/css/documents-gallery-editor.css?v=20261117settingssearch1',
   '/static/css/email-calendar-notes-tasks.css?v=20261117settingssearch1',
   '/static/css/cookbook-research-memory-settings.css?v=20261117settingssearch1',
@@ -156,6 +156,7 @@ const PRECACHE = [
   '/static/js/document/ui/moduleWiring.js',
   '/static/js/document/ui/previewModes.js',
   '/static/js/document/ui/importFromDevice.js',
+  '/static/js/document/ui/fileProcessing.js',
   '/static/js/document/ui/pdf/annotations.js',
   '/static/js/document/ui/pdf/geometry.js',
   '/static/js/document/ui/pdf/persistence.js',
@@ -176,9 +177,6 @@ const PRECACHE = [
   '/static/js/bgEffectClock.js',
   '/static/js/censor.js',
   '/static/js/settings.js?v=20260912writingstyle3',
-  // Static import graph of settings.js. A module graph fails to load if any
-  // member is absent, so offline Settings needs every module listed here, at
-  // the exact URL the importing module requests.
   '/static/js/providers.js',
   '/static/js/searchProviderIcons.js',
   '/static/js/settings/access.js',
@@ -227,7 +225,7 @@ const PRECACHE = [
   '/static/js/settings/visionModel.js',
   '/static/js/settings/writingStyle.js',
   '/static/js/foregroundFallbackSettings.js',
-  '/static/js/admin.js?v=20260929csssplit',
+  '/static/js/admin.js?v=20261028notesfixes',
   '/static/js/chatgptSubscriptionUsage.js',
   '/static/js/init.js?v=20260829chatstyle12',
   '/static/js/slashCommands.js?v=20260921chatgptusage1',
@@ -244,11 +242,9 @@ const PRECACHE = [
   '/static/js/emailLibrary/utils.js',
   '/static/js/emailLibrary/signatureFold.js',
   '/static/js/emailLibrary/state.js',
-  // emailInbox.js has always imported this one; it was never precached.
   '/static/js/emailLibrary/replyRecipients.js',
   '/static/js/notes.js?v=20260911notesselectioncancel1',
   '/static/js/features/notes/domain/recurrence.js',
-  // Exact legacy URLs still reached by the Notes graph.
   '/static/js/toolWindowZOrder.js',
   '/static/js/color/hex.js',
   '/static/js/windowDrag.js',
@@ -283,15 +279,27 @@ const PRECACHE = [
   '/static/js/features/notes/ui/mobileReorder.js',
   '/static/js/features/notes/application/queries.js',
   '/static/js/features/notes/application/agentActions.js',
+  '/static/js/features/notes/application/agentEdits.js',
   '/static/js/features/notes/application/deletion.js',
   '/static/js/features/notes/domain/noteRules.js',
   '/static/js/features/notes/domain/markdownTasks.js',
   '/static/js/features/notes/domain/markdownSerializer.js',
+  '/static/js/features/notes/domain/sourceFidelity.js',
+  '/static/js/features/notes/application/externalImages.js',
   '/static/js/features/notes/application/noteSession.js',
   '/static/js/features/notes/application/noteVersions.js',
+  '/static/js/features/notes/domain/historyText.js',
+  '/static/js/features/notes/application/noteHistory.js',
+  '/static/js/features/notes/ui/noteImages.js',
+  '/static/js/features/notes/ui/sharePopover.js',
+  '/static/js/features/notes/ui/noteAgent.js',
+  '/static/js/features/notes/domain/contextNotes.js',
+  '/static/js/features/notes/ui/contextStrip.js',
   '/static/js/features/notes/ui/richBody.js',
   '/static/js/features/notes/ui/noteTags.js',
+  '/static/js/features/notes/ui/historyPanel.js',
   '/static/js/features/notes/ui/noteWindow.js',
+  '/static/js/features/notes/ui/windowRoute.js',
   '/static/js/features/notes/index.js',
   '/static/js/features/notes/application/reminders.js',
   '/static/js/features/notes/infrastructure/notifications.js',
@@ -308,29 +316,22 @@ const PRECACHE = [
   '/static/js/sidebar-layout.js?v=20260910sidebarbounce1',
   '/static/js/tileManager.js?v=20260910responsivebounds1',
   '/static/js/section-management.js',
-  '/static/js/cluster.js?v=20261122clusternet1',
-  '/static/js/clusterToggle.js?v=20261122clusternet1',
-  '/static/js/clusterHost.js?v=20261122clusternet2',
+  '/static/js/cluster.js?v=20261129ui5',
+  '/static/js/clusterToggle.js?v=20261129ui5',
+  '/static/js/clusterHost.js?v=20261129ui4',
   '/static/lib/highlight.min.js',
-  // Math turns up in ordinary answers and KaTeX is small, so precaching it and
-  // its fonts keeps formulas typeset offline. Mermaid is deliberately NOT
-  // precached: at 3.5 MB it would re-download on every CACHE_NAME bump, a poor
-  // trade for a library most sessions never touch. The cache-first rule below
-  // picks it up the first time a diagram renders, which is also when it starts
-  // mattering offline.
   '/static/lib/katex/katex.min.js',
   '/static/lib/katex/katex.min.css',
-  ...KATEX_FONTS,
   '/static/manifest.json',
   '/static/icons/icon-192.png',
   '/static/icons/icon-512.png',
-  '/static/icons/icon-maskable-512.png',
+  '/static/icons/icon-maskable-512.png'
+
 ];
 
 // Lazily-imported panel modules (js/panels.js). Not in index.html by design;
 // precached so the panel still opens with no network.
 const PANEL_PRECACHE = [
-  // Image editor — galleryEditor.js and its js/editor/ graph.
   '/static/js/galleryEditor.js?v=20260909movepicklayer1',
   '/static/js/editor/ai-inpaint.js?v=20260708match1',
   '/static/js/editor/ai-models.js',
@@ -350,14 +351,20 @@ const PANEL_PRECACHE = [
   '/static/js/editor/canvas-events.js',
   '/static/js/editor/canvas-navigation.js',
   '/static/js/editor/canvas-transforms.js',
+  '/static/js/editor/canvas-analysis.js',
+  '/static/js/editor/canvas-loading.js',
   '/static/js/editor/brush-engine.js',
   '/static/js/editor/brush-presets.js',
   '/static/js/editor/checkerboard.js',
   '/static/js/editor/clipboard-and-drop.js',
   '/static/js/editor/composite-helpers.js',
+  '/static/js/editor/composite.js',
   '/static/js/editor/draggable-dialog.js',
   '/static/js/editor/document-codec.js',
+  '/static/js/editor/draft-persistence.js',
+  '/static/js/editor/draft-restore.js',
   '/static/js/editor/adjustment-layer.js',
+  '/static/js/editor/adjustment-layers.js',
   '/static/js/editor/blend-modes.js',
   '/static/js/editor/adjustments-worker.js',
   '/static/js/editor/thumbnail-worker.js',
@@ -372,7 +379,17 @@ const PANEL_PRECACHE = [
   '/static/js/editor/ai-settings.js',
   '/static/js/editor/image-generation.js',
   '/static/js/editor/image-result-geometry.js',
+  '/static/js/editor/inpaint-popover.js',
   '/static/js/editor/quick-edit-job.js',
+  '/static/js/editor/quick-edit/quick-edit.js',
+  '/static/js/editor/quick-edit/control-ops.js',
+  '/static/js/editor/quick-mask.js',
+  '/static/js/editor/canvas-size-prompt.js',
+  '/static/js/editor/cookbook-prompts.js',
+  '/static/js/editor/crop-commands.js',
+  '/static/js/editor/selection-core.js',
+  '/static/js/editor/export-commands.js',
+  '/static/js/editor/loading-shell.js',
   '/static/js/settings/imagePreferences.js',
   '/static/js/settings/modelDefaults.js',
   '/static/js/settings/scope.js',
@@ -386,6 +403,22 @@ const PANEL_PRECACHE = [
   '/static/js/editor/retouch.js',
   '/static/js/editor/export-dialog.js',
   '/static/js/editor/selection-mask.js',
+  '/static/js/editor/pixel-clipboard.js',
+  '/static/js/editor/text-controls.js',
+  '/static/js/editor/shape-controls.js',
+  '/static/js/editor/path-draft.js',
+  '/static/js/editor/psd-export.js',
+  '/static/js/editor/draw-dispatch.js',
+  '/static/js/editor/lasso-overlay.js',
+  '/static/js/editor/wand-selection.js',
+  '/static/js/editor/sam-selection.js',
+  '/static/js/editor/selection-commands.js',
+  '/static/js/editor/selection-to-mask.js',
+  '/static/js/editor/inpaint-auto-match.js',
+  '/static/js/editor/layer-thumb.js',
+  '/static/js/editor/tool-clear-indicators.js',
+  '/static/js/editor/rasterize-prompts.js',
+  '/static/js/editor/retained-effects.js',
   '/static/js/editor/select-and-mask.js',
   '/static/js/editor/shape-boolean.js',
   '/static/js/editor/perspective-warp.js',
@@ -398,6 +431,8 @@ const PANEL_PRECACHE = [
   '/static/js/editor/filters/blur.js',
   '/static/js/editor/filters/edge-feather.js',
   '/static/js/editor/filters/effects.js',
+  '/static/js/editor/filters/filter-commands.js',
+  '/static/js/editor/filters/filter-prompt.js',
   '/static/js/editor/fx/adj-popup.js',
   '/static/js/editor/fx/filter-string.js',
   '/static/js/editor/fx/histogram.js',
@@ -408,10 +443,12 @@ const PANEL_PRECACHE = [
   '/static/js/editor/actions-panel.js',
   '/static/js/editor/batch-runner.js',
   '/static/js/editor/harmonize-masks.js',
+  '/static/js/editor/history.js',
   '/static/js/editor/history-panel.js',
   '/static/js/editor/history-budget.js',
   '/static/js/editor/keyboard-shortcuts.js',
   '/static/js/editor/layer-helpers.js',
+  '/static/js/editor/layer-model.js',
   '/static/js/editor/layer-hit-test.js',
   '/static/js/editor/layer-groups.js',
   '/static/js/editor/layer-clipping.js',
@@ -422,6 +459,7 @@ const PANEL_PRECACHE = [
   '/static/js/editor/layer-geometry.js',
   '/static/js/editor/precision-guides.js',
   '/static/js/editor/layer-panel.js',
+  '/static/js/editor/layer-panel-host.js',
   '/static/js/editor/layer-style-menu.js',
   '/static/js/editor/layer-styles.js',
   '/static/js/editor/mask-utils.js',
@@ -464,7 +502,12 @@ const PANEL_PRECACHE = [
   '/static/js/editor/wire-topbar-overflow.js',
   '/static/js/editor/wire-topbar.js',
   '/static/js/editor/wire-view-menu.js',
-  // Editor modules reachable only through the lazy galleryEditor.js graph.
+  '/static/js/editor/zoom.js',
+  '/static/js/editor/wire-toolbar.js',
+  '/static/js/editor/control-commands.js',
+  '/static/js/editor/editor-chrome.js',
+  '/static/js/editor/document-tabs.js',
+  '/static/js/editor/agent-session.js',
   '/static/js/editor/build/toolbar.js?v=20261010brushpresets',
   '/static/js/editor/canvas-context-menu.js',
   '/static/js/editor/scroll-affordance.js',
@@ -476,9 +519,16 @@ const PANEL_PRECACHE = [
   '/static/js/editor/tools/bucket.js',
   '/static/js/editor/tools/patch.js',
   '/static/js/editor/perspective-crop.js',
+  '/static/js/editor/perspective-crop-commands.js',
+  '/static/js/editor/patch-commands.js',
+  '/static/js/editor/gradient-fill.js',
+  '/static/js/editor/cursor-loupe.js',
+  '/static/js/editor/clone-source-ui.js',
+  '/static/js/editor/marquee-overlay.js',
   '/static/js/editor/tools/perspective-crop.js',
   '/static/js/editor/filters/dehaze.js',
-  '/static/js/editor/fx/cube-lut.js',
+  '/static/js/editor/fx/cube-lut.js'
+
 ];
 
 self.addEventListener('install', (e) => {
